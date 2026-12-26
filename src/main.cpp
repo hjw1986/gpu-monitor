@@ -1233,9 +1233,16 @@ static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_TIMER:
             if (wp == TIMER_DOCK) dockTick();
             return 0;
-        case WM_CLOSE:
+        case WM_CLOSE: {
+            {
+                std::lock_guard<std::mutex> lk(g_uiMu);
+                g_mini = false;
+            }
+            g_dockSide = DockSide::None;
+            if (g_tabShown) setDockTab(false);
             ShowWindow(hwnd, SW_HIDE);
             return 0;
+        }
         case WM_DESTROY:
             removeTray();
             g_running = false;
