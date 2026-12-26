@@ -3,6 +3,12 @@
 GPU Monitor is a native Windows GPU dashboard with network diagnostics and
 network-management tools.
 
+## Screenshot
+
+Network diagnostics and multi-target Ping:
+
+![Network diagnostics and multi-target Ping interface](assets/screenshots/network-diagnostics-ping.png)
+
 ## Build on Windows
 
 Install MinGW-w64 and the WebView2 runtime, then run `build.bat` from the
