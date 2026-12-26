@@ -1,0 +1,9 @@
+#include <windows.h>
+
+#define IDI_RADAR_ICON    101
+#define IDR_INDEX_HTML    201
+#define IDR_WV2_LOADER    202
+
+IDI_RADAR_ICON ICON "../assets/radar.ico"
+IDR_INDEX_HTML RCDATA "../assets/ui/index.html"
+IDR_WV2_LOADER RCDATA "../assets/WebView2Loader.dll"
