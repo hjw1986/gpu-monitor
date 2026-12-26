@@ -3210,14 +3210,35 @@ body:not(.light) .nt-status{color:#8fe6c2}
         return '<div class="nt-item"><div><strong>'+ntEsc(it.name)+'</strong> <span class="nt-muted">['+ntEsc(srcTxt)+(enabled?'':' · 已禁用')+']</span></div><span class="nt-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+ntEsc(it.command)+'">'+ntEsc(it.command)+'</span><div style="display:flex;gap:6px">'+btns+'</div></div>';
       }).join('') : '<div class="nt-item"><span>当前分类下没有启动项</span><span></span><span></span></div>';
     }
+    function suSelectSource(source){
+      suSourceFilter=source||'all';
+      document.querySelectorAll('[data-su-src]').forEach(function(b){
+        b.classList.toggle('on', b.getAttribute('data-su-src')===suSourceFilter);
+      });
+    }
     function suLoad(){
-      if(typeof window.listStartupItems!=='function') return;
+      var list=ntEl('startupList');
+      if(typeof window.listStartupItems!=='function'){
+        ntSetStatus('startupStatus', '启动项读取接口不可用', true);
+        if(list) list.innerHTML='<div class="nt-item"><span>启动项读取接口不可用</span><span></span><span></span></div>';
+        return;
+      }
+      ntSetStatus('startupStatus', '正在读取启动项…');
+      if(list) list.innerHTML='<div class="nt-item"><span>正在读取启动项…</span><span></span><span></span></div>';
       window.listStartupItems().then(function(r){
-        if(!r || !r.ok){ ntSetStatus('startupStatus', (r&&r.err)||'读取启动项失败', true); return; }
+        if(!r || !r.ok){
+          var error=(r&&(r.err||r.error))||'读取启动项失败';
+          ntSetStatus('startupStatus', error, true);
+          if(list) list.innerHTML='<div class="nt-item"><span>'+ntEsc(error)+'</span><span></span><span></span></div>';
+          return;
+        }
         suAllItems=r.items||[];
         ntSetStatus('startupStatus', '共检测到 '+suAllItems.length+' 个启动项');
         suRender();
-      }).catch(function(){});
+      }).catch(function(){
+        ntSetStatus('startupStatus', '读取启动项请求失败', true);
+        if(list) list.innerHTML='<div class="nt-item"><span>读取启动项请求失败</span><span></span><span></span></div>';
+      });
     }
     function makeDraggable(panelEl, handleEl, resetBtnId, storageKey){
       if(!panelEl||!handleEl) return;
@@ -3364,10 +3385,10 @@ body:not(.light) .nt-status{color:#8fe6c2}
       if(typeof window.setAdapterDnsDhcp!=='function') return;
       window.setAdapterDnsDhcp(ntEl('ntAdapterSelect').value).then(function(r){ ntSetStatus('ntNetworkStatus', (r&&(r.message||r.msg||r.error||r.err))||((r&&r.ok)?'已恢复自动获取 DNS':'恢复失败'), !(r&&r.ok)); if(r&&r.ok) ntLoadNetwork(); }).catch(function(){ ntSetStatus('ntNetworkStatus', '恢复 DHCP DNS 请求失败', true); });
     });
-    if(ntEl('pmStartupBtn')) ntEl('pmStartupBtn').addEventListener('click',function(){ var ov=ntEl('startupOverlay'); if(ov){ ov.classList.add('show'); suLoad(); } });
+    if(ntEl('pmStartupBtn')) ntEl('pmStartupBtn').addEventListener('click',function(){ var ov=ntEl('startupOverlay'); if(ov){ suSelectSource('all'); ov.classList.add('show'); suLoad(); } });
     if(ntEl('startupClose')) ntEl('startupClose').addEventListener('click',function(){ var ov=ntEl('startupOverlay'); if(ov) ov.classList.remove('show'); });
     if(ntEl('startupReload')) ntEl('startupReload').addEventListener('click', suLoad);
-    document.querySelectorAll('[data-su-src]').forEach(function(b){ b.addEventListener('click',function(){ suSourceFilter=b.getAttribute('data-su-src')||'all'; document.querySelectorAll('[data-su-src]').forEach(function(x){ x.classList.toggle('on', x===b); }); suRender(); }); });
+    document.querySelectorAll('[data-su-src]').forEach(function(b){ b.addEventListener('click',function(){ suSelectSource(b.getAttribute('data-su-src')); suRender(); }); });
     if(ntEl('startupAdd')) ntEl('startupAdd').addEventListener('click',function(){
       if(typeof window.addStartupItem!=='function') return;
       var n=(ntEl('startupName').value||'').trim(), c=(ntEl('startupCommand').value||'').trim();
