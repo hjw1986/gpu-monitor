@@ -1187,7 +1187,7 @@ body:not(.light) .nt-status{color:#8fe6c2}
    <div class="nt-status" id="ntDnsStatus"></div>
   </section>
   <section class="nt-pane" id="ntPaneScan">
-   <p class="nt-muted">可自动扫描本机网段，也可指定单个 IP、多个 IP（逗号分隔）或起止范围。64 路并发探测，单个 IP 约 0.3 秒超时，整段 /24 网段秒级出结果，扫到即上色。绿色=Ping 通/已占用，红色=无响应/疑似空闲，灰色=等待探测；部分设备会屏蔽 Ping，红色不代表 IP 一定空闲。点击格子可把该 IP 填入 Hosts。</p>
+   <p class="nt-muted">可自动扫描本机网段，也可指定单个 IP、多个 IP（逗号分隔）或起止范围。64 路并发探测，单个 IP 约 0.3 秒超时，整段 /24 网段秒级出结果，扫到即上色。绿色=Ping 通/已占用，红色=无响应/疑似空闲，灰色=等待探测；部分设备会屏蔽 Ping，红色不代表 IP 一定空闲。点击 IP 可将它加入多目标 Ping。</p>
    <div class="nt-row">
      <input id="ntScanTargets" placeholder="指定 IP / 多个 IP / 范围，如 192.168.1.20 或 192.168.1.10-192.168.1.80，留空自动扫描">
      <button class="nt-btn primary" id="ntScan">开始扫描</button>
@@ -3036,9 +3036,9 @@ body:not(.light) .nt-status{color:#8fe6c2}
       var box=ntEl('ntFreeBox'), chips=ntEl('ntFreeQuick'), title=ntEl('ntFreeTitle');
       if(!box || !chips) return;
       if(!freeItems || !freeItems.length){ box.classList.remove('show'); chips.innerHTML=''; return; }
-      if(title) title.textContent='疑似空闲 / 可用 IP 快捷列表（共 '+freeItems.length+' 个，点击填入 Hosts）';
+      if(title) title.textContent='疑似空闲 / 可用 IP 快捷列表（共 '+freeItems.length+' 个，点击添加到多目标 Ping）';
       chips.innerHTML=freeItems.slice(0,80).map(function(it){
-        return '<button class="nt-free-chip" data-pick-ip="'+ntEsc(it.ip)+'" title="点击将 '+ntEsc(it.ip)+' 填入 Hosts">'+ntEsc(it.ip)+'</button>';
+        return '<button class="nt-free-chip" data-pick-ip="'+ntEsc(it.ip)+'" title="点击将 '+ntEsc(it.ip)+' 添加到多目标 Ping">'+ntEsc(it.ip)+'</button>';
       }).join('');
       box.classList.add('show');
     }
@@ -3150,6 +3150,17 @@ body:not(.light) .nt-status{color:#8fe6c2}
       if(target==='hosts') ntLoadHosts();
       if(target==='network') ntLoadNetwork();
       if(target==='scan') ntPollScanStatus();
+    }
+    function ntOpenPingForIp(ip){
+      if(!ip || typeof openNdModal!=='function' || typeof setPingSectionVisible!=='function' || typeof addPingHosts!=='function'){
+        showToast('无法打开多目标 Ping', true);
+        return;
+      }
+      ntClose();
+      openNdModal();
+      setPingSectionVisible(true);
+      addPingHosts(ip);
+      showToast('已将 '+ip+' 添加到多目标 Ping');
     }
     function ntLoadHosts(){
       if(typeof window.listHostsEntries!=='function') return;
@@ -3307,14 +3318,12 @@ body:not(.light) .nt-status{color:#8fe6c2}
     if(ntEl('ntFreeQuick')) ntEl('ntFreeQuick').addEventListener('click',function(e){
       var b=e.target.closest?e.target.closest('[data-pick-ip]'):null; if(!b) return;
       var ip=b.getAttribute('data-pick-ip'); if(!ip) return;
-      if(ntEl('ntHostIp')) ntEl('ntHostIp').value=ip;
-      ntOpen('hosts'); showToast('已将 '+ip+' 填入 Hosts');
+      ntOpenPingForIp(ip);
     });
     if(ntEl('ntScanGrid')) ntEl('ntScanGrid').addEventListener('click',function(e){
       var cell=e.target.closest?e.target.closest('.nt-cell'):null; if(!cell||cell.classList.contains('net')) return;
       var ip=cell.getAttribute('data-ip'); if(!ip) return;
-      if(ntEl('ntHostIp')) ntEl('ntHostIp').value=ip;
-      ntOpen('hosts'); showToast('已将 '+ip+' 填入 Hosts');
+      ntOpenPingForIp(ip);
     });
     if(ntEl('ntHostAdd')) ntEl('ntHostAdd').addEventListener('click',function(){
       if(typeof window.addHostsEntry!=='function') return;
