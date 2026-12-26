@@ -10,7 +10,6 @@ repository root. The executable is written to `gpumon.exe`.
 
 ## GitHub Actions
 
-The Windows build runs on pull requests and pushes to `main`, and can also be
-started manually. Successful runs upload `gpumon.exe` as a workflow artifact.
-Each successful push build on `main` receives an annotated tag named
-`vYYYY.MM.DD.<run_number>`.
+The Windows build runs on pull requests and can also be started manually.
+Successful pushes to `main` build `gpumon.exe`, create a GitHub Release with the
+executable attached, and create a tag named `vYYYY.MM.DD.<run_number>`.

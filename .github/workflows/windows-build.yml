@@ -13,53 +13,59 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Compile with MinGW-w64
+  build-pr-or-manual:
+    name: Compile pull request or manual build
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Install MinGW-w64
+      - name: Install MinGW-w64 UCRT64
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
-          install: mingw-w64-x86_64-gcc
+          install: mingw-w64-ucrt-x86_64-gcc
 
       - name: Build gpumon.exe
         shell: cmd
         run: call build.bat
 
-      - name: Upload Windows executable
-        uses: actions/upload-artifact@v4
-        with:
-          name: gpumon-windows-${{ github.run_number }}-${{ github.run_attempt }}
-          path: gpumon.exe
-          if-no-files-found: error
-
-  tag-successful-main-build:
-    name: Tag successful main build
+  build-and-release-main:
+    name: Build and release main
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: build
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     permissions:
       contents: write
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+        uses: actions/checkout@v5
 
-      - name: Create version tag
-        shell: bash
+      - name: Install MinGW-w64 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Build gpumon.exe
+        shell: cmd
+        run: call build.bat
+
+      - name: Create release and version tag
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          tag="v$(date -u +'%Y.%m.%d').${GITHUB_RUN_NUMBER}"
-          if git ls-remote --tags --exit-code origin "refs/tags/${tag}" >/dev/null 2>&1; then
-            echo "Tag already exists: ${tag}"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "${tag}" "${GITHUB_SHA}" -m "Successful Windows build ${tag}"
-          git push origin "refs/tags/${tag}"
+          $date = (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd')
+          $tag = "v$date.$env:GITHUB_RUN_NUMBER"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag gpumon.exe --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create $tag gpumon.exe --repo $env:GITHUB_REPOSITORY `
+              --title $tag --notes "Successful Windows build for $env:GITHUB_SHA" `
+              --target $env:GITHUB_SHA
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
