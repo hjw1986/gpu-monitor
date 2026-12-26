@@ -442,8 +442,11 @@ std::string buildScanResultJsonLocked() {
     if (i) json += ",";
     const auto& it = g_scanItems[i];
     json += "{\"ip\":\"" + jsonEscape(it.ip) + "\",\"alive\":" + (it.alive ? "true" : "false") +
-            ",\"state\":" + std::to_string(it.state) +
-            ",\"rtt_ms\":" + std::to_string(it.rttMs) + ",\"hostname\":\"" + jsonEscape(it.hostname) + "\"}";
+            ",\"state\":" + std::to_string(it.state);
+    json += ",\"status\":\"";
+    json += (it.state == 1 ? "alive" : (it.state == 2 ? "dead" : "wait"));
+    json += "\",\"rtt_ms\":" + std::to_string(it.rttMs) +
+            ",\"hostname\":\"" + jsonEscape(it.hostname) + "\"}";
   }
   json += "],\"free_ips\":[";
   for (size_t i = 0; i < g_scanFreeIps.size(); ++i) {
