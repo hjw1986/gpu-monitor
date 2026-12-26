@@ -782,7 +782,7 @@ static void handleRpcMessage(const std::string& msg) {
         resolveRpc(id, v.size()>=2 ? startupAddJson(v[0],v[1]) : "{\"ok\":false,\"err\":\"参数不足\"}");
     } else if (fn == "startupRemove") {
         std::vector<std::string> v = parseArgsJsonArray(args);
-        resolveRpc(id, v.size()>=2 ? startupRemoveJson(v[0],v[1]) : "{\"ok\":false,\"err\":\"参数不足\"}");
+        resolveRpc(id, v.size()>=3 ? startupRemoveJson(v[0],v[1],v[2]) : "{\"ok\":false,\"err\":\"参数不足\"}");
     } else if (fn == "startupSetState") {
         // args: [id, source, scope, enabled]；id 对计划任务是含反斜杠的完整路径，
         // 必须走带 JSON 反转义的解析，否则 schtasks 找不到任务。
@@ -1148,6 +1148,10 @@ public:
                 L"window.startupAddJson=window.startupAdd;"
                 L"window.startupRemoveJson=window.startupRemove;"
                 L"window.startupSetStateJson=function(id,src,en){return window.startupSetState(id,src,'',!!en);};"
+                L"window.listStartupItems=window.startupList;"
+                L"window.addStartupItem=window.startupAdd;"
+                L"window.removeStartupItem=window.startupRemove;"
+                L"window.toggleStartupItem=function(id,src,scope,en){return window.startupSetState(id,src,scope,!!en);};"
                 L"window.networkInfoJson=window.networkInfo;"
                 L"window.getNetworkAdapters=window.networkInfo;"
                 L"window.getLanScanStatus=window.networkScanStatus;"

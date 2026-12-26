@@ -1001,9 +1001,13 @@ std::string startupListJson() {
   for (size_t i = 0; i < items.size(); ++i) {
     if (i) json += ",";
     const auto& it = items[i];
+    bool canToggle = it.source != "runonce";
+    bool canDelete = it.source == "run" || it.source == "runonce" || it.source == "folder";
     json += "{\"id\":\"" + jsonEscape(it.id) + "\",\"name\":\"" + jsonEscape(it.name) +
             "\",\"command\":\"" + jsonEscape(it.command) + "\",\"source\":\"" + jsonEscape(it.source) +
-            "\",\"scope\":\"" + jsonEscape(it.scope) + "\",\"enabled\":" + (it.enabled ? "true" : "false") + "}";
+            "\",\"scope\":\"" + jsonEscape(it.scope) + "\",\"enabled\":" + (it.enabled ? "true" : "false") +
+            ",\"can_toggle\":" + (canToggle ? "true" : "false") +
+            ",\"can_delete\":" + (canDelete ? "true" : "false") + "}";
   }
   json += "]}";
   return json;
@@ -1135,24 +1139,22 @@ std::string startupSetStateJson(const std::string& id, const std::string& source
   return "{\"ok\":false,\"error\":\"不支持的启动项来源\"}";
 }
 
-std::string startupRemoveJson(const std::string& id, const std::string& source) {
+std::string startupRemoveJson(const std::string& id, const std::string& source, const std::string& scope) {
   if (source == "run" || source == "runonce") {
     std::wstring sub = (source == "runonce")
                            ? L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce"
                            : L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     std::wstring wId = utf8ToWide(id);
+    HKEY root = scope == "所有用户" ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER;
     HKEY hKey = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, sub.c_str(), 0, KEY_WRITE, &hKey) == ERROR_SUCCESS) {
+    if (RegOpenKeyExW(root, sub.c_str(), 0, KEY_WRITE, &hKey) == ERROR_SUCCESS) {
       LONG rc = RegDeleteValueW(hKey, wId.c_str());
       RegCloseKey(hKey);
       if (rc == ERROR_SUCCESS) return "{\"ok\":true}";
     }
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, sub.c_str(), 0, KEY_WRITE, &hKey) == ERROR_SUCCESS) {
-      LONG rc = RegDeleteValueW(hKey, wId.c_str());
-      RegCloseKey(hKey);
-      if (rc == ERROR_SUCCESS) return "{\"ok\":true}";
-    }
-    return "{\"ok\":false,\"error\":\"删除注册表启动项失败\"}";
+    return scope == "所有用户"
+               ? "{\"ok\":false,\"error\":\"删除系统级注册表启动项失败，请以管理员身份运行\"}"
+               : "{\"ok\":false,\"error\":\"删除当前用户注册表启动项失败\"}";
   }
   if (source == "folder") {
     std::wstring path = utf8ToWide(id);
@@ -1192,7 +1194,13 @@ std::string setDnsDhcpJson(const std::string& adapterName) {
 
 std::string startupSetStateJson(const std::string& id,
                               const std::string& source,
-                              const std::string& /*scope*/,
+                              const std::string& scope,
                               bool enabled) {
+  if (source == "run") {
+    HKEY root = scope == "所有用户" ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER;
+    std::wstring wId = utf8ToWide(id);
+    bool ok = setApprovedInRegistry(root, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run", wId, enabled);
+    return ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"修改注册表启动项状态失败，请检查权限\"}";
+  }
   return startupSetStateJson(id, source, enabled);
 }

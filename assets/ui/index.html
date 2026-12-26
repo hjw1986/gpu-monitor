@@ -2932,6 +2932,7 @@ body:not(.light) .nt-status{color:#8fe6c2}
     }
     var ntScanTimer=0, ntScanCountdownTimer=0, ntScanStartedAt=0, ntScanEstimatedSec=0, ntScanLastTotal=0, ntScanLastDone=0, ntScanFilter='all', ntScanLastItems=[], ntScanLastSubnet='', ntScanActive=false, ntScanFallbackTimer=0, ntScanFallbackPct=0, ntScanLastSig='', ntScanListSig='';
     var suSourceFilter='all', suAllItems=[], ntHostsResetConfirm=false, ntHostsResetTimer=0;
+    var suSourceNames={all:'全部',run:'注册表 Run',runonce:'RunOnce',folder:'Startup 文件夹',uwp:'UWP 登录任务',service:'服务',task:'任务计划程序'};
 
     function ntSetStatus(id,msg,isErr){ var e=ntEl(id); if(!e) return; e.textContent=msg||''; e.style.color=isErr?'var(--red)':''; }
     function ntFormatCountdown(sec){ if(sec<=0) return '即将完成'; if(sec<60) return '预计剩余 '+Math.ceil(sec)+'s'; var m=Math.floor(sec/60), s=Math.ceil(sec%60); return '预计剩余 '+m+'m'+(s?(' '+s+'s'):''); }
@@ -3199,13 +3200,20 @@ body:not(.light) .nt-status{color:#8fe6c2}
     function suRender(){
       var list=ntEl('startupList'); if(!list) return;
       var items=(suSourceFilter==='all') ? suAllItems : suAllItems.filter(function(it){return (it.source||'run')===suSourceFilter;});
+      document.querySelectorAll('[data-su-src]').forEach(function(b){
+        var source=b.getAttribute('data-su-src')||'all';
+        var count=source==='all'?suAllItems.length:suAllItems.filter(function(it){return (it.source||'run')===source;}).length;
+        b.textContent=(suSourceNames[source]||source)+' ('+count+')';
+      });
+      var selectedName=suSourceNames[suSourceFilter]||suSourceFilter;
+      ntSetStatus('startupStatus', selectedName+'：'+items.length+' 个启动项'+(suSourceFilter==='all'?'':'（全部 '+suAllItems.length+' 个）'));
       list.innerHTML=items.length ? items.map(function(it){
         var srcMap={run:'注册表 Run',runonce:'RunOnce',folder:'Startup 文件夹',uwp:'UWP 登录任务',service:'服务',task:'任务计划程序'};
         var srcTxt=srcMap[it.source||'run']||(it.source||'启动项');
         var canToggle=!!it.can_toggle, canDelete=!!it.can_delete, enabled=(it.enabled!==false);
         var btns='';
-        if(canToggle) btns+='<button class="nt-btn" data-su-toggle="'+ntEsc(it.id||it.name)+'" data-su-en="'+(enabled?'0':'1')+'">'+(enabled?'禁用':'启用')+'</button>';
-        if(canDelete) btns+='<button class="nt-btn" data-su-del="'+ntEsc(it.id||it.name)+'">删除</button>';
+        if(canToggle) btns+='<button class="nt-btn" data-su-toggle="'+ntEsc(it.id||it.name)+'" data-su-src="'+ntEsc(it.source||'run')+'" data-su-scope="'+ntEsc(it.scope||'')+'" data-su-en="'+(enabled?'0':'1')+'">'+(enabled?'禁用':'启用')+'</button>';
+        if(canDelete) btns+='<button class="nt-btn" data-su-del="'+ntEsc(it.id||it.name)+'" data-su-del-src="'+ntEsc(it.source||'run')+'" data-su-del-scope="'+ntEsc(it.scope||'')+'">删除</button>';
         if(!btns) btns='<span class="nt-muted">只读</span>';
         return '<div class="nt-item"><div><strong>'+ntEsc(it.name)+'</strong> <span class="nt-muted">['+ntEsc(srcTxt)+(enabled?'':' · 已禁用')+']</span></div><span class="nt-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+ntEsc(it.command)+'">'+ntEsc(it.command)+'</span><div style="display:flex;gap:6px">'+btns+'</div></div>';
       }).join('') : '<div class="nt-item"><span>当前分类下没有启动项</span><span></span><span></span></div>';
@@ -3223,6 +3231,7 @@ body:not(.light) .nt-status{color:#8fe6c2}
         if(list) list.innerHTML='<div class="nt-item"><span>启动项读取接口不可用</span><span></span><span></span></div>';
         return;
       }
+      suAllItems=[];
       ntSetStatus('startupStatus', '正在读取启动项…');
       if(list) list.innerHTML='<div class="nt-item"><span>正在读取启动项…</span><span></span><span></span></div>';
       window.listStartupItems().then(function(r){
@@ -3233,7 +3242,6 @@ body:not(.light) .nt-status{color:#8fe6c2}
           return;
         }
         suAllItems=r.items||[];
-        ntSetStatus('startupStatus', '共检测到 '+suAllItems.length+' 个启动项');
         suRender();
       }).catch(function(){
         ntSetStatus('startupStatus', '读取启动项请求失败', true);
@@ -3393,17 +3401,17 @@ body:not(.light) .nt-status{color:#8fe6c2}
       if(typeof window.addStartupItem!=='function') return;
       var n=(ntEl('startupName').value||'').trim(), c=(ntEl('startupCommand').value||'').trim();
       if(!n||!c){ ntSetStatus('startupStatus', '请填写启动项名称和命令', true); return; }
-      window.addStartupItem(n, c).then(function(r){ ntSetStatus('startupStatus', (r&&r.msg)||((r&&r.ok)?'已添加':'添加失败'), !(r&&r.ok)); if(r&&r.ok){ ntEl('startupName').value=''; ntEl('startupCommand').value=''; suLoad(); } }).catch(function(){});
+      window.addStartupItem(n, c).then(function(r){ ntSetStatus('startupStatus', (r&&(r.msg||r.error||r.err))||((r&&r.ok)?'已添加':'添加失败'), !(r&&r.ok)); if(r&&r.ok){ ntEl('startupName').value=''; ntEl('startupCommand').value=''; suLoad(); } }).catch(function(){});
     });
     if(ntEl('startupList')) ntEl('startupList').addEventListener('click',function(e){
       var tb=e.target.closest?e.target.closest('[data-su-toggle]'):null;
       if(tb && typeof window.toggleStartupItem==='function'){
-        window.toggleStartupItem(tb.getAttribute('data-su-toggle'), tb.getAttribute('data-su-en')==='1').then(function(r){ ntSetStatus('startupStatus', (r&&r.msg)||((r&&r.ok)?'已更新':'更新失败'), !(r&&r.ok)); suLoad(); }).catch(function(){});
+        window.toggleStartupItem(tb.getAttribute('data-su-toggle'), tb.getAttribute('data-su-src'), tb.getAttribute('data-su-scope'), tb.getAttribute('data-su-en')==='1').then(function(r){ ntSetStatus('startupStatus', (r&&(r.msg||r.error||r.err))||((r&&r.ok)?'已更新':'更新失败'), !(r&&r.ok)); suLoad(); }).catch(function(){});
         return;
       }
       var db=e.target.closest?e.target.closest('[data-su-del]'):null;
       if(db && typeof window.removeStartupItem==='function'){
-        window.removeStartupItem(db.getAttribute('data-su-del')).then(function(r){ ntSetStatus('startupStatus', (r&&r.msg)||((r&&r.ok)?'已删除':'删除失败'), !(r&&r.ok)); suLoad(); }).catch(function(){});
+        window.removeStartupItem(db.getAttribute('data-su-del'), db.getAttribute('data-su-del-src'), db.getAttribute('data-su-del-scope')).then(function(r){ ntSetStatus('startupStatus', (r&&(r.msg||r.error||r.err))||((r&&r.ok)?'已删除':'删除失败'), !(r&&r.ok)); suLoad(); }).catch(function(){});
       }
     });
     window.__openNetTools=ntOpen;
