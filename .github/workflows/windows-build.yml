@@ -19,7 +19,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Install MinGW-w64 UCRT64
         uses: msys2/setup-msys2@v2
@@ -40,7 +40,7 @@ jobs:
       contents: write
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Install MinGW-w64 UCRT64
         uses: msys2/setup-msys2@v2
