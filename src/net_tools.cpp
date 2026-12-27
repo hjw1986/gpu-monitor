@@ -34,11 +34,13 @@ struct ScanIpItem {
   int rttMs = -1;
   int state = 0; // 0=等待探测（灰） 1=在线/Ping 通（绿） 2=无响应/疑似空闲（红）
   std::string hostname;
+  std::string mac;
 };
 
 std::mutex g_scanMutex;
 std::mutex g_hostsMutex;
 std::atomic<bool> g_scanRunning{false};
+std::atomic<bool> g_scanCancel{false};
 std::atomic<int> g_scanDone{0};
 std::atomic<int> g_scanTotal{0};
 std::string g_scanSubnet;
@@ -333,6 +335,26 @@ int pingIpv4Once(const std::string& ip, DWORD timeoutMs = 300) {
   return rtt;
 }
 
+std::string queryMacForIpv4(const std::string& ip) {
+  IN_ADDR addr{};
+  if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return {};
+  BYTE mac[8]{};
+  ULONG macLen = sizeof(mac);
+  if (SendARP(addr.S_un.S_addr, 0, reinterpret_cast<PULONG>(mac), &macLen) != NO_ERROR || macLen == 0) return {};
+  char out[18]{};
+  std::snprintf(out, sizeof(out), "%02X:%02X:%02X:%02X:%02X:%02X",
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  return out;
+}
+
+std::string queryHostnameForIpv4(const std::string& ip) {
+  IN_ADDR addr{};
+  if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return {};
+  hostent* host = gethostbyaddr(reinterpret_cast<const char*>(&addr.S_un.S_addr), sizeof(IN_ADDR), AF_INET);
+  if (!host || !host->h_name) return {};
+  return host->h_name;
+}
+
 std::vector<AdapterNetInfo> queryAdapters(bool checkGatewayPing = true, bool includeDisconnected = false) {
   std::vector<AdapterNetInfo> out;
   // 注意：必须带 GAA_FLAG_INCLUDE_GATEWAYS，否则 FirstGatewayAddress 恒为空，
@@ -446,7 +468,8 @@ std::string buildScanResultJsonLocked() {
     json += ",\"status\":\"";
     json += (it.state == 1 ? "alive" : (it.state == 2 ? "dead" : "wait"));
     json += "\",\"rtt_ms\":" + std::to_string(it.rttMs) +
-            ",\"hostname\":\"" + jsonEscape(it.hostname) + "\"}";
+            ",\"hostname\":\"" + jsonEscape(it.hostname) + "\"" +
+            ",\"mac\":\"" + jsonEscape(it.mac) + "\"}";
   }
   json += "],\"free_ips\":[";
   for (size_t i = 0; i < g_scanFreeIps.size(); ++i) {
@@ -482,6 +505,7 @@ void runScanTargetsWorker(const std::vector<std::string>& targets, const std::st
       HANDLE hIcmp = IcmpCreateFile(); // 每个工作线程复用一个句柄
       DWORD lastPush = GetTickCount();
       while (true) {
+        if (g_scanCancel.load()) break;
         size_t i = nextIdx.fetch_add(1);
         if (i >= targets.size()) break;
         int rtt = -1;
@@ -496,6 +520,10 @@ void runScanTargetsWorker(const std::vector<std::string>& targets, const std::st
           items[i].rttMs = rtt;
           items[i].alive = (rtt >= 0);
           items[i].state = (rtt >= 0) ? 1 : 2;
+          if (rtt >= 0) {
+            items[i].mac = queryMacForIpv4(targets[i]);
+            items[i].hostname = queryHostnameForIpv4(targets[i]);
+          }
           int d = g_scanDone.fetch_add(1) + 1;
           if (d % 8 == 0 || d == static_cast<int>(targets.size()) || now - lastPush >= 100) {
             lastPush = now;
@@ -511,13 +539,13 @@ void runScanTargetsWorker(const std::vector<std::string>& targets, const std::st
 
   std::vector<std::string> freeIps;
   for (const auto& it : items) {
-    if (!it.alive) freeIps.push_back(it.ip);
+    if (it.state == 2) freeIps.push_back(it.ip);
   }
   {
     std::lock_guard<std::mutex> lk(g_scanMutex);
     g_scanItems = std::move(items);
     g_scanFreeIps = std::move(freeIps);
-    g_scanStatus = "扫描完成";
+    g_scanStatus = g_scanCancel.load() ? "扫描已取消" : "扫描完成";
   }
   g_scanRunning.store(false);
 }
@@ -769,6 +797,7 @@ std::string scanSubnetJson() {
     std::lock_guard<std::mutex> lk(g_scanMutex);
     return buildScanResultJsonLocked();
   }
+  g_scanCancel.store(false);
   // 扫描场景不需要逐块网卡 ping 网关（多虚拟网卡时会串行空等数百毫秒~数秒），
   // 只要拿到默认网卡的 IPv4 与网段即可，故传 false 跳过网关可达性检测。
   auto adapters = queryAdapters(false);
@@ -782,11 +811,33 @@ std::string scanSubnetJson() {
     return "{\"ok\":false,\"error\":\"未检测到活动 IPv4 网卡\"}";
   }
   uint32_t hostIp = ipv4ToHostOrder(localIp);
-  uint32_t base = hostIp & 0xFFFFFF00u;
+  int prefix = -1;
+  for (const auto& a : adapters) {
+    if (a.isDefault && a.ip == localIp) { prefix = a.prefix; break; }
+  }
+  if (prefix < 0) prefix = 24;
+  if (prefix < 16) {
+    g_scanRunning.store(false);
+    return "{\"ok\":false,\"error\":\"当前子网地址数量超过扫描限制（最多 65534 个）\"}";
+  }
+  if (prefix > 32) prefix = 24;
+  uint32_t mask = prefix == 0 ? 0u : (0xFFFFFFFFu << (32 - prefix));
+  uint32_t network = hostIp & mask;
+  uint32_t broadcast = network | ~mask;
   std::vector<std::string> targets;
-  targets.reserve(254);
-  for (uint32_t i = 1; i <= 254; ++i) targets.push_back(hostOrderToIpv4(base | i));
-  std::string subnet = hostOrderToIpv4(base) + "/24";
+  uint64_t hostCount = prefix >= 31 ? 1u : (static_cast<uint64_t>(broadcast - network) - 1u);
+  targets.reserve(static_cast<size_t>(hostCount));
+  uint32_t first = prefix >= 31 ? network : network + 1;
+  uint32_t last = prefix >= 31 ? broadcast : broadcast - 1;
+  for (uint32_t v = first; v <= last; ++v) {
+    targets.push_back(hostOrderToIpv4(v));
+    if (targets.size() >= 65534) break;
+  }
+  if (targets.empty()) {
+    g_scanRunning.store(false);
+    return "{\"ok\":false,\"error\":\"未能生成有效的扫描地址范围\"}";
+  }
+  std::string subnet = hostOrderToIpv4(network) + "/" + std::to_string(prefix);
   std::thread(runScanTargetsWorker, std::move(targets), subnet).detach();
   std::lock_guard<std::mutex> lk(g_scanMutex);
   return buildScanResultJsonLocked();
@@ -797,6 +848,7 @@ std::string scanTargetsJson(const std::string& targetsSpec) {
     std::lock_guard<std::mutex> lk(g_scanMutex);
     return buildScanResultJsonLocked();
   }
+  g_scanCancel.store(false);
   std::vector<std::string> targets;
   size_t pos = 0;
   while (pos < targetsSpec.size()) {
@@ -809,7 +861,7 @@ std::string scanTargetsJson(const std::string& targetsSpec) {
         std::string b = trimAscii(tok.substr(dash + 1));
         uint32_t startIp = ipv4ToHostOrder(a);
         uint32_t endIp = isValidIpv4(b) ? ipv4ToHostOrder(b) : ((startIp & 0xFFFFFF00u) | static_cast<uint32_t>(std::strtoul(b.c_str(), nullptr, 10)));
-        if (startIp && endIp >= startIp && (endIp - startIp) < 254) {
+        if (startIp && endIp >= startIp && (endIp - startIp) <= 65533) {
           for (uint32_t v = startIp; v <= endIp; ++v) targets.push_back(hostOrderToIpv4(v));
         }
       } else if (isValidIpv4(tok)) {
@@ -830,6 +882,13 @@ std::string scanTargetsJson(const std::string& targetsSpec) {
 
 std::string networkScanStatusJson() {
   std::lock_guard<std::mutex> lk(g_scanMutex);
+  return buildScanResultJsonLocked();
+}
+
+std::string cancelLanScanJson() {
+  g_scanCancel.store(true);
+  std::lock_guard<std::mutex> lk(g_scanMutex);
+  g_scanStatus = "正在取消扫描";
   return buildScanResultJsonLocked();
 }
 
@@ -865,7 +924,21 @@ std::string hostsAddJson(const std::string& ip, const std::string& domain) {
   for (const auto& line : lines) {
     std::string trimmed = trimAscii(line);
     if (!trimmed.empty() && trimmed[0] != '#') {
-      if (toLowerAscii(trimmed).find(cleanDom) != std::string::npos) continue;
+      std::string beforeComment = trimmed.substr(0, trimmed.find('#'));
+      std::vector<std::string> fields;
+      size_t pos = 0;
+      while (pos < beforeComment.size()) {
+        while (pos < beforeComment.size() && (beforeComment[pos] == ' ' || beforeComment[pos] == '\t')) ++pos;
+        size_t end = pos;
+        while (end < beforeComment.size() && beforeComment[end] != ' ' && beforeComment[end] != '\t') ++end;
+        if (pos < end) fields.push_back(toLowerAscii(beforeComment.substr(pos, end - pos)));
+        pos = end;
+      }
+      bool removeLine = false;
+      for (size_t i = 1; i < fields.size(); ++i) {
+        if (fields[i] == cleanDom) { removeLine = true; break; }
+      }
+      if (removeLine) continue;
     }
     outLines.push_back(line);
   }

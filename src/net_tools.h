@@ -4,6 +4,7 @@
 std::string flushDnsCacheJson();
 std::string scanLanFreeIpsJson();
 std::string scanLanIpsJson(const std::string& targets);
+std::string cancelLanScanJson();
 std::string networkScanStatusJson();
 std::string hostsListJson();
 std::string hostsAddJson(const std::string& ip, const std::string& domain);

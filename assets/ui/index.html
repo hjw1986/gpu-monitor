@@ -3059,7 +3059,7 @@ body:not(.light) .nt-status{color:#8fe6c2}
           var rec=byLast[n], ip=rec?rec.ip:(prefix?prefix+n:String(n)), st=rec?ntScanItemStatus(rec):'net';
           var filtered=(mode==='free' && st!=='dead') || (mode==='occupied' && st!=='alive');
           var cls='nt-cell '+(st==='alive'?'alive':(st==='dead'?'dead':(rec?'wait':'net')))+(filtered?' filtered-out':'');
-          var title=rec?(ip+' · '+(st==='alive'?'通/已占用':(st==='dead'?'无响应/疑似空闲':'等待探测'))+(rec.hostname?' · '+rec.hostname:'')):(ip+' · 网段边界');
+          var title=rec?(ip+' · '+(st==='alive'?'通/已占用':(st==='dead'?'无响应/疑似空闲':'等待探测'))+(rec.hostname?' · '+rec.hostname:'')+(rec.mac?' · MAC '+rec.mac:'')):(ip+' · 网段边界');
           cells.push('<div class="'+cls+'" data-ip="'+ntEsc(ip)+'" title="'+ntEsc(title)+'">'+n+'</div>');
         }
         grid.innerHTML=cells.join('');

@@ -758,6 +758,8 @@ static void handleRpcMessage(const std::string& msg) {
                 if(!PostMessageW(g_hwnd,WM_APP_RPC_DONE,0,reinterpret_cast<LPARAM>(res))) delete res;
             }
         }).detach();
+    } else if (fn == "cancelLanScan") {
+        resolveRpc(id, cancelLanScanJson());
     } else if (fn == "hostsList") {
         resolveRpc(id, hostsListJson());
     } else if (fn == "hostsAdd") {
@@ -1141,7 +1143,7 @@ public:
                 L"var id=++seq;pend[id]={resolve:resolve,reject:reject};"
                 L"window.chrome.webview.postMessage(JSON.stringify({id:id,fn:fn,args:args||[]}));"
                 L"});}"
-                L"['pull','toggleExpand','toggleMaximize','toggleVramAlert','setSort','setAdapter','copyText','startDrag','showMenu','minimizeToTray','showMini','toggleAutoMini','startSpeedtest','stopSpeedtest','getSpeedtestState','refreshSpeedtestNodes','testConnectivity','startNetDiag','stopNetDiag','getNetDiagState','flushDnsCache','scanLanFreeIps','scanSubnet','scanTargets','networkScanStatus','hostsList','hostsAdd','hostsRemove','networkInfo','setDnsServers','setDnsDhcp','resetHostsDefault','startupList','startupAdd','startupRemove','startupSetState','pingHostOnce','openPingLogLocation','clearPingLogFile','getProcessConnections','killProcess','killProcessTree','openFileLocation','elevateSelf','getAnomalyLog','clearAnomalyLog','toggleAutostart','savePerfCsv','setProcessPriority','quit']"
+                L"['pull','toggleExpand','toggleMaximize','toggleVramAlert','setSort','setAdapter','copyText','startDrag','showMenu','minimizeToTray','showMini','toggleAutoMini','startSpeedtest','stopSpeedtest','getSpeedtestState','refreshSpeedtestNodes','testConnectivity','startNetDiag','stopNetDiag','getNetDiagState','flushDnsCache','scanLanFreeIps','cancelLanScan','scanSubnet','scanTargets','networkScanStatus','hostsList','hostsAdd','hostsRemove','networkInfo','setDnsServers','setDnsDhcp','resetHostsDefault','startupList','startupAdd','startupRemove','startupSetState','pingHostOnce','openPingLogLocation','clearPingLogFile','getProcessConnections','killProcess','killProcessTree','openFileLocation','elevateSelf','getAnomalyLog','clearAnomalyLog','toggleAutostart','savePerfCsv','setProcessPriority','quit']"
                 L".forEach(function(fn){window[fn]=function(){return call(fn,Array.prototype.slice.call(arguments));};});"
                 // 前端页面使用 xxxJson 风格的函数名，这里补齐别名
                 L"window.startupListJson=window.startupList;"
@@ -1168,6 +1170,7 @@ public:
                 L"window.resetHostsDefaultJson=window.resetHostsDefault;"
                 L"window.flushDnsJson=window.flushDnsCache;"
                 L"window.openPingLogFile=window.openPingLogLocation;"
+                L"window.openPingLog=window.openPingLogLocation;"
                 L"window.scanSubnetJson=function(){return window.scanLanFreeIps('auto');};"
                 L"window.scanTargetsJson=function(t){return window.scanLanFreeIps(t||'auto');};"
                 L"window.networkScanStatusJson=window.networkScanStatus;"
