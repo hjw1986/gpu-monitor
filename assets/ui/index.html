@@ -3164,16 +3164,16 @@ body:not(.light) .nt-status{color:#8fe6c2}
       showToast('已将 '+ip+' 添加到多目标 Ping');
     }
     function ntLoadHosts(){
-      if(typeof window.listHostsEntries!=='function') return;
+      if(typeof window.listHostsEntries!=='function'){ ntSetStatus('ntHostsStatus', 'Hosts 列表接口不可用', true); return; }
       window.listHostsEntries().then(function(r){
         var list=ntEl('ntHostsList'); if(!list) return;
-        if(!r || !r.ok){ ntSetStatus('ntHostsStatus', (r&&r.err)||'读取 Hosts 失败', true); return; }
+        if(!r || !r.ok){ ntSetStatus('ntHostsStatus', (r&&(r.err||r.error))||'读取 Hosts 失败', true); return; }
         var items=r.items||[];
         ntSetStatus('ntHostsStatus', 'Hosts 路径：'+(r.path||'')+'（共 '+items.length+' 条）');
         list.innerHTML=items.length ? items.map(function(it){
           return '<div class="nt-item"><strong>'+ntEsc(it.domain)+'</strong><span class="nt-muted">'+ntEsc(it.ip)+'</span><button class="nt-btn" data-del-host="'+ntEsc(it.domain)+'">删除</button></div>';
         }).join('') : '<div class="nt-item"><span>暂无自定义 Hosts 条目</span><span></span><span></span></div>';
-      }).catch(function(){});
+      }).catch(function(){ ntSetStatus('ntHostsStatus', '读取 Hosts 请求失败', true); });
     }
     function ntLoadNetwork(){
       if(typeof window.getNetworkAdapters!=='function') return;
@@ -3355,10 +3355,10 @@ body:not(.light) .nt-status{color:#8fe6c2}
       ntOpenPingForIp(ip);
     });
     if(ntEl('ntHostAdd')) ntEl('ntHostAdd').addEventListener('click',function(){
-      if(typeof window.addHostsEntry!=='function') return;
+      if(typeof window.addHostsEntry!=='function'){ ntSetStatus('ntHostsStatus', 'Hosts 添加接口不可用', true); return; }
       var ip=(ntEl('ntHostIp').value||'0.0.0.0').trim(), dom=(ntEl('ntHostDomain').value||'').trim();
       if(!dom){ ntSetStatus('ntHostsStatus', '请输入域名', true); return; }
-      window.addHostsEntry(ip, dom).then(function(r){ ntSetStatus('ntHostsStatus', (r&&r.msg)||((r&&r.ok)?'已添加':'添加失败'), !(r&&r.ok)); if(r&&r.ok){ ntEl('ntHostDomain').value=''; ntLoadHosts(); } }).catch(function(){});
+      window.addHostsEntry(ip, dom).then(function(r){ ntSetStatus('ntHostsStatus', (r&&(r.msg||r.message||r.error||r.err))||((r&&r.ok)?'已添加':'添加失败'), !(r&&r.ok)); if(r&&r.ok){ ntEl('ntHostDomain').value=''; ntLoadHosts(); } }).catch(function(){ ntSetStatus('ntHostsStatus', '添加 Hosts 请求失败', true); });
     });
     if(ntEl('ntHostReload')) ntEl('ntHostReload').addEventListener('click', ntLoadHosts);
     if(ntEl('ntHostsReset')) ntEl('ntHostsReset').addEventListener('click',function(){
@@ -3379,8 +3379,9 @@ body:not(.light) .nt-status{color:#8fe6c2}
       window.resetHostsDefault().then(function(r){ ntSetStatus('ntHostsStatus', (r&&r.msg)||((r&&r.ok)?'已恢复 Hosts 默认配置':'恢复失败'), !(r&&r.ok)); if(r&&r.ok) ntLoadHosts(); }).catch(function(){});
     });
     if(ntEl('ntHostsList')) ntEl('ntHostsList').addEventListener('click',function(e){
-      var b=e.target.closest?e.target.closest('[data-del-host]'):null; if(!b || typeof window.removeHostsEntry!=='function') return;
-      window.removeHostsEntry(b.getAttribute('data-del-host')).then(function(r){ ntSetStatus('ntHostsStatus', (r&&r.msg)||((r&&r.ok)?'已删除':'删除失败'), !(r&&r.ok)); if(r&&r.ok) ntLoadHosts(); }).catch(function(){});
+      var b=e.target.closest?e.target.closest('[data-del-host]'):null; if(!b) return;
+      if(typeof window.removeHostsEntry!=='function'){ ntSetStatus('ntHostsStatus', 'Hosts 删除接口不可用', true); return; }
+      window.removeHostsEntry(b.getAttribute('data-del-host')).then(function(r){ ntSetStatus('ntHostsStatus', (r&&(r.msg||r.message||r.error||r.err))||((r&&r.ok)?'已删除':'删除失败'), !(r&&r.ok)); if(r&&r.ok) ntLoadHosts(); }).catch(function(){ ntSetStatus('ntHostsStatus', '删除 Hosts 请求失败', true); });
     });
     if(ntEl('ntNetReload')) ntEl('ntNetReload').addEventListener('click', ntLoadNetwork);
     if(ntEl('ntDnsApply')) ntEl('ntDnsApply').addEventListener('click',function(){
