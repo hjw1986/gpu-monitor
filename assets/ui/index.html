@@ -698,7 +698,7 @@ body.light #ntAdapterSelect option{background:#f8faff;color:#162238}
 .nt-item{display:grid;grid-template-columns:1fr 1.4fr auto;gap:10px;padding:9px 12px;border-bottom:1px solid var(--card-line);font-size:12px;color:var(--txt);align-items:center}
 .nt-item:last-child{border-bottom:0}
 .nt-ip-row{display:grid;grid-template-columns:minmax(180px,1.1fr) 1.3fr auto;align-items:center;gap:10px;padding:8px 11px;border-bottom:1px solid var(--card-line);font-size:12px;color:var(--txt);background:transparent}
-.nt-device-main{display:flex;flex-direction:column;gap:2px;min-width:0}.nt-device-main strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nt-device-ip{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}.nt-device-meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nt-device-type{color:var(--val);font-weight:600}
+.nt-device-main{display:flex;flex-direction:column;gap:2px;min-width:0}.nt-device-main strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nt-device-ip{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}.nt-device-meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nt-device-type{color:var(--val);font-weight:600;display:inline-flex;align-items:center;gap:4px;vertical-align:-2px}.nt-device-type svg{width:13px;height:13px;flex:0 0 auto}.nt-dev-ico{color:var(--muted)}.nt-dev-ico.ico-router{color:var(--cyan)}.nt-dev-ico.ico-switch{color:var(--indigo)}.nt-dev-ico.ico-ap{color:var(--green)}.nt-dev-ico.ico-camera{color:var(--purple)}.nt-dev-ico.ico-phone{color:var(--amber)}.nt-dev-ico.ico-printer{color:var(--red)}.nt-dev-ico.ico-pc{color:var(--txt)}.nt-dev-ico.ico-unknown{color:var(--dim)}
 .nt-ip-row{cursor:pointer}.nt-ip-row:hover{outline:1px solid var(--cyan)}
 .nt-ip-row:last-child{border-bottom:0}
 .nt-ip-row.occupied{background:rgba(63,224,140,.08);box-shadow:inset 3px 0 var(--green)}
@@ -741,6 +741,13 @@ body.light .nt-cell.dead{color:#b3243f}
 .nt-status-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:4px 0;flex:0 0 auto}
 .nt-countdown{display:none;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--cyan);background:rgba(79,240,255,.12);border:1px solid rgba(79,240,255,.35)}
 .nt-countdown.show{display:inline-flex}
+.nt-probe-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:2px 0 8px;padding:7px 10px;border:1px dashed var(--card-line);border-radius:9px;background:rgba(79,240,255,.04);flex:0 0 auto}
+.nt-probe-row .nt-probe-title{color:var(--muted);font-size:11px;font-weight:600;flex:0 0 auto}
+.nt-probe-row label{display:inline-flex;align-items:center;gap:5px;color:var(--txt);font-size:11.5px;cursor:pointer;user-select:none;flex:0 0 auto}
+.nt-probe-row input[type=checkbox]{width:14px;height:14px;accent-color:#4ff0ff;cursor:pointer;flex:0 0 auto;margin:0}
+.nt-probe-row select{background:var(--card-bg);border:1px solid var(--card-line);border-radius:7px;color:var(--txt);padding:4px 7px;font:inherit;font-size:11.5px;outline:none;flex:0 0 auto;min-width:0}
+.nt-probe-row select:focus{border-color:var(--cyan)}
+.nt-probe-row.disabled{opacity:.5;pointer-events:none}
 body.light .nt-countdown{color:#0369a1;background:rgba(2,132,199,.10);border-color:rgba(2,132,199,.28)}
 body:not(.light) .nt-status{color:#8fe6c2}
 @media(max-width:600px){.nt-item{grid-template-columns:1fr auto}.nt-item span:nth-child(2){grid-column:1}}
@@ -1189,11 +1196,28 @@ body:not(.light) .nt-status{color:#8fe6c2}
    <div class="nt-status" id="ntDnsStatus"></div>
   </section>
   <section class="nt-pane" id="ntPaneScan">
-   <p class="nt-muted">扫描会结合 Ping、ARP/MAC、反向 DNS 和常见设备管理端口识别设备；可发现屏蔽 Ping 的局域网设备，并尝试标注网关、摄像头/NVR 等类型。设备名称依赖本地 DNS/设备服务，无法确认时会显示推测类型或“未知”，不会上传 MAC 查询。选择“设备列表”快速查看名称、类型、IP、MAC；“网段图”查看地址占用分布。</p>
+   <p class="nt-muted">扫描会结合 Ping、ARP/MAC、反向 DNS 和常见设备管理端口识别设备；可发现屏蔽 Ping 的局域网设备，并自动归类为路由器、交换机、AP/Wi-Fi、摄像头、手机、打印机、电脑/服务器、未知 等设备类型。设备名称依赖本地 DNS/设备服务，无法确认时归入“未知”，不会上传 MAC 查询。选择“设备列表”快速查看名称、类型、IP、MAC；“网段图”查看地址占用分布。</p>
    <div class="nt-row">
      <input id="ntScanTargets" placeholder="指定 IP / 多个 IP / 范围，如 192.168.1.20 或 192.168.1.10-192.168.1.80，留空自动扫描">
      <button class="nt-btn primary" id="ntScan">开始扫描</button>
      <button class="nt-btn cancel-scan" id="ntScanCancel" style="display:none">取消扫描</button>
+   </div>
+   <div class="nt-probe-row" id="ntProbeRow">
+    <span class="nt-probe-title">高级探测</span>
+    <label title="关闭后只做 Ping / ARP 扫描，不再做 mDNS / SSDP / NetBIOS 主动发现"><input type="checkbox" id="ntProbeEnabled" checked>启用主动发现</label>
+    <label title="组播询问 UPnP 设备身份"><input type="checkbox" id="ntProbeSsdp" checked>SSDP</label>
+    <label title="组播 / 单播查询 .local 主机名与服务"><input type="checkbox" id="ntProbeMdns" checked>mDNS</label>
+    <label title="查询 Windows 计算机名与网卡 MAC"><input type="checkbox" id="ntProbeNetbios" checked>NetBIOS</label>
+    <label title="组播探测等待时长：低速网络调小更快返回，设备多可调大">探测窗口
+      <select id="ntProbeWindow">
+        <option value="0">不等待</option>
+        <option value="400">400ms</option>
+        <option value="800">800ms</option>
+        <option value="1200" selected>1200ms</option>
+        <option value="1500">1500ms</option>
+        <option value="2000">2000ms</option>
+      </select>
+    </label>
    </div>
    <div class="nt-scan-bar">
     <div class="nt-scan-legend"><span><i class="nt-dot green"></i>通 / 已占用</span><span><i class="nt-dot red"></i>无响应 / 疑似空闲</span><span><i class="nt-dot wait"></i>等待探测</span></div>
@@ -2937,6 +2961,55 @@ body:not(.light) .nt-status{color:#8fe6c2}
       }
     }
     var ntScanTimer=0, ntScanCountdownTimer=0, ntScanStartedAt=0, ntScanEstimatedSec=0, ntScanLastTotal=0, ntScanLastDone=0, ntScanFilter='all', ntScanView='devices', ntScanLastItems=[], ntScanLastSubnet='', ntScanActive=false, ntScanFallbackTimer=0, ntScanFallbackPct=0, ntScanLastSig='', ntScanListSig='';
+
+    // ===== 高级探测选项（mDNS / SSDP / NetBIOS 开关与窗口）=====
+    var NT_PROBE_KEY='gpumon_nt_probe_v1';
+    var ntProbeCfg={enabled:true,ssdp:true,mdns:true,netbios:true,win:1200};
+    function ntLoadProbeCfg(){
+      try{
+        var s=localStorage.getItem(NT_PROBE_KEY);
+        if(s){
+          var o=JSON.parse(s);
+          if(o&&typeof o==='object'){
+            ntProbeCfg.enabled=o.enabled!==false;
+            ntProbeCfg.ssdp=o.ssdp!==false;
+            ntProbeCfg.mdns=o.mdns!==false;
+            ntProbeCfg.netbios=o.netbios!==false;
+            var w=parseInt(o.win,10);
+            if(!isNaN(w)&&w>=0&&w<=5000) ntProbeCfg.win=w;
+          }
+        }
+      }catch(e){}
+    }
+    function ntSaveProbeCfg(){ try{ localStorage.setItem(NT_PROBE_KEY, JSON.stringify(ntProbeCfg)); }catch(e){} }
+    function ntSubProbeControls(){ return ['ntProbeSsdp','ntProbeMdns','ntProbeNetbios','ntProbeWindow']; }
+    function ntUpdateProbeRowDisabled(){
+      var off=!ntProbeCfg.enabled;
+      ntSubProbeControls().forEach(function(id){ var el=ntEl(id); if(el) el.disabled=off; });
+    }
+    function ntSyncProbeUI(){
+      var e=ntEl('ntProbeEnabled'), s=ntEl('ntProbeSsdp'), m=ntEl('ntProbeMdns'), nb=ntEl('ntProbeNetbios'), w=ntEl('ntProbeWindow');
+      if(e) e.checked=ntProbeCfg.enabled;
+      if(s) s.checked=ntProbeCfg.ssdp;
+      if(m) m.checked=ntProbeCfg.mdns;
+      if(nb) nb.checked=ntProbeCfg.netbios;
+      if(w) w.value=String(ntProbeCfg.win);
+      ntUpdateProbeRowDisabled();
+    }
+    function ntReadProbeUI(){
+      var e=ntEl('ntProbeEnabled'), s=ntEl('ntProbeSsdp'), m=ntEl('ntProbeMdns'), nb=ntEl('ntProbeNetbios'), w=ntEl('ntProbeWindow');
+      if(e) ntProbeCfg.enabled=!!e.checked;
+      if(s) ntProbeCfg.ssdp=!!s.checked;
+      if(m) ntProbeCfg.mdns=!!m.checked;
+      if(nb) ntProbeCfg.netbios=!!nb.checked;
+      if(w){ var v=parseInt(w.value,10); if(!isNaN(v)) ntProbeCfg.win=v; }
+      ntSaveProbeCfg();
+      ntUpdateProbeRowDisabled();
+    }
+    // 以 '#' 附加在扫描参数之后，交给后端解析：主体为空时仍走自动网段扫描。
+    function ntBuildProbeOpts(){
+      return '#probe='+(ntProbeCfg.enabled?1:0)+';ssdp='+(ntProbeCfg.ssdp?1:0)+';mdns='+(ntProbeCfg.mdns?1:0)+';nb='+(ntProbeCfg.netbios?1:0)+';win='+ntProbeCfg.win;
+    }
     var suSourceFilter='all', suAllItems=[], ntHostsResetConfirm=false, ntHostsResetTimer=0;
     var suSourceNames={all:'全部',run:'注册表 Run',runonce:'RunOnce',folder:'Startup 文件夹',uwp:'UWP 登录任务',service:'服务',task:'任务计划程序'};
 
@@ -3001,6 +3074,10 @@ body:not(.light) .nt-status{color:#8fe6c2}
       if(btn) btn.disabled=!!running;
       if(cbtn) cbtn.style.display=running?'inline-flex':'none';
       if(inp) inp.disabled=!!running;
+      // 扫描进行中锁定高级探测选项，避免中途改变探测口径。
+      var pRow=ntEl('ntProbeRow'); if(pRow) pRow.classList.toggle('disabled', !!running);
+      var pe=ntEl('ntProbeEnabled'); if(pe) pe.disabled=!!running;
+      ntSubProbeControls().forEach(function(id){ var el=ntEl(id); if(el) el.disabled = !!running || !ntProbeCfg.enabled; });
     }
 
     function ntUpdateScanProgress(done, total, currentIp, running){
@@ -3083,6 +3160,40 @@ body:not(.light) .nt-status{color:#8fe6c2}
       if(ntScanView==='grid') box.style.display='block';
     }
 
+    var NT_SCAN_DEVICE_TYPES={
+      '路由器':{cls:'ico-router',svg:'<rect x="3.5" y="12.5" width="17" height="7" rx="2"/><path d="M7 16h.01M10.5 16h.01"/><path d="M12 12.5V8.5"/><path d="M9.2 6.2L12 4l2.8 2.2"/>'},
+      '交换机':{cls:'ico-switch',svg:'<rect x="3" y="8" width="18" height="8" rx="2"/><path d="M6.5 12h5"/><path d="M14.5 10.4L17 12l-2.5 1.6z"/>'},
+      'AP/Wi-Fi':{cls:'ico-ap',svg:'<path d="M4.5 9a11 11 0 0 1 15 0"/><path d="M7.3 12.1a7 7 0 0 1 9.4 0"/><path d="M10.1 15.2a3.4 3.4 0 0 1 3.8 0"/><circle cx="12" cy="18.2" r="1.05"/>'},
+      '摄像头':{cls:'ico-camera',svg:'<path d="M3.5 8.2h11.5a1.5 1.5 0 0 1 1.5 1.5v4.6a1.5 1.5 0 0 1-1.5 1.5H3.5a1.5 1.5 0 0 1-1.5-1.5V9.7a1.5 1.5 0 0 1 1.5-1.5z"/><circle cx="9.2" cy="12" r="2.5"/><path d="M16.5 10.6l4-1.8v6.4l-4-1.8z"/>'},
+      '手机':{cls:'ico-phone',svg:'<rect x="7" y="3" width="10" height="18" rx="2.6"/><path d="M10.3 18h3.4"/>'},
+      '打印机':{cls:'ico-printer',svg:'<path d="M7 8V3.8h10V8"/><rect x="4" y="8" width="16" height="8" rx="2"/><path d="M7 16h10v4.2H7z"/><path d="M16.5 11h.01"/>'},
+      '电脑/服务器':{cls:'ico-pc',svg:'<rect x="3.5" y="4" width="17" height="6.5" rx="2"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="2"/><path d="M7 7.2h.01M17 7.2h.01M7 16.8h.01M17 16.8h.01"/>'},
+      '未知':{cls:'ico-unknown',svg:'<circle cx="12" cy="12" r="8.6"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.5 2.3c-.75.35-1.1.85-1.1 1.6"/><path d="M12 16.7h.01"/>'}
+    };
+    function ntScanTypeMeta(type){
+      var t=String(type==null?'':type).trim();
+      if(!t) return null;
+      if(NT_SCAN_DEVICE_TYPES[t]) return NT_SCAN_DEVICE_TYPES[t];
+      var low=t.toLowerCase(), key='';
+      var hasAny=function(a){for(var i=0;i<a.length;i++){if(low.indexOf(a[i])>=0) return true;}return false;};
+      var isWord=function(w){return low===w||low.indexOf(w+' ')>=0||low.indexOf(' '+w)>=0||low.indexOf(w+'/')>=0||low.indexOf('/'+w)>=0;};
+      if(isWord('router')||isWord('gateway')||low.indexOf('路由')>=0||low.indexOf('网关')>=0) key='路由器';
+      else if(isWord('switch')||low.indexOf('交换')>=0) key='交换机';
+      else if(hasAny(['wi-fi','wifi','wlan','无线','access point'])||isWord('ap')) key='AP/Wi-Fi';
+      else if(hasAny(['摄像','监控','nvr','camera'])) key='摄像头';
+      else if(hasAny(['手机','phone','iphone','android'])) key='手机';
+      else if(hasAny(['打印','printer'])) key='打印机';
+      else if(hasAny(['电脑','服务','server','desktop','笔记本','laptop','主机'])||isWord('pc')) key='电脑/服务器';
+      if(!key) key='未知';
+      return NT_SCAN_DEVICE_TYPES[key];
+    }
+    function ntScanTypeBadge(type){
+      var t=String(type==null?'':type).trim();
+      if(!t) return '<span class="nt-device-type"></span>';
+      var m=ntScanTypeMeta(t)||NT_SCAN_DEVICE_TYPES['未知'];
+      return '<span class="nt-device-type"><svg class="nt-dev-ico '+m.cls+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+m.svg+'</svg>'+ntEsc(t)+'</span>';
+    }
+
     function ntRenderScanList(items, total, done, running, subnet, filterMode){
       var list=ntEl('ntFreeIps'); if(!list) return;
       items=items||[];
@@ -3114,7 +3225,7 @@ body:not(.light) .nt-status{color:#8fe6c2}
         var name=it.device_name||it.hostname||(isOcc?'未命名设备':'—');
         var type=it.device_type||'';
         var info=[type,it.mac?'MAC '+it.mac:''].filter(Boolean).join(' · ')||(isWait?'正在识别':'无设备信息');
-        return '<div class="nt-ip-row '+rowCls+'" data-scan-ip="'+ntEsc(it.ip)+'" title="点击将 '+ntEsc(it.ip)+' 添加到多目标 Ping"><div class="nt-device-main"><strong>'+ntEsc(name)+'</strong><span class="nt-device-ip">'+ntEsc(it.ip)+'</span></div><span class="nt-muted nt-device-meta"><span class="nt-device-type">'+ntEsc(type)+'</span>'+(it.mac?((type?' · ':'')+'MAC '+ntEsc(it.mac)):'')+'</span><span class="nt-ip-state">'+stateTxt+'</span></div>';
+        return '<div class="nt-ip-row '+rowCls+'" data-scan-ip="'+ntEsc(it.ip)+'" title="点击将 '+ntEsc(it.ip)+' 添加到多目标 Ping"><div class="nt-device-main"><strong>'+ntEsc(name)+'</strong><span class="nt-device-ip">'+ntEsc(it.ip)+'</span></div><span class="nt-muted nt-device-meta">'+ntScanTypeBadge(type)+(it.mac?((type?' · ':'')+'MAC '+ntEsc(it.mac)):'')+'</span><span class="nt-ip-state">'+stateTxt+'</span></div>';
       }).join('');
       ntSetScanView(ntScanView);
     }
@@ -3130,6 +3241,11 @@ body:not(.light) .nt-status{color:#8fe6c2}
       ntSetScanControlsRunning(running);
       ntUpdateScanProgress(done, total, d.current_ip||'', running);
       ntUpdateCountdown(total, done, running);
+      // 主动发现阶段（mDNS / SSDP）没有逐 IP 进度，这里单独提示阶段与已发现数量。
+      if(running && d.probe_stage==='discovering'){
+        var pf=(typeof d.probe_found==='number')?d.probe_found:0;
+        ntSetStatus('ntScanStatus', d.status || ('正在探测局域网设备（mDNS / SSDP）…'+(pf?('　已发现 '+pf+' 台'):'')));
+      }
       if(items.length) ntRenderScanGrid(items, ntScanLastSubnet, ntScanFilter);
       ntRenderScanList(items, total, done, running, d.subnet||'', ntScanFilter);
       if(!running){
@@ -3138,10 +3254,11 @@ body:not(.light) .nt-status{color:#8fe6c2}
         if(ntScanTimer){ clearInterval(ntScanTimer); ntScanTimer=0; }
         var freeCnt=0, occCnt=0;
         for(var i=0;i<items.length;i++){ var st=ntScanItemStatus(items[i]); if(st==='alive') occCnt++; else if(st==='dead') freeCnt++; }
+        var probeNote=(typeof d.probe_found==='number'&&d.probe_found>0)?('，主动发现 '+d.probe_found+' 台设备'):'';
         if(d.cancelled){
           ntSetStatus('ntScanStatus', '已取消扫描（已完成 '+done+' / '+total+'，已占用 '+occCnt+' 个，疑似空闲 '+freeCnt+' 个）');
         } else {
-          ntSetStatus('ntScanStatus', (d.subnet?('网段 '+d.subnet+' · '):'')+'扫描完成：共 '+total+' 个，已占用 '+occCnt+' 个，疑似空闲 '+freeCnt+' 个');
+          ntSetStatus('ntScanStatus', (d.subnet?('网段 '+d.subnet+' · '):'')+'扫描完成：共 '+total+' 个，已占用 '+occCnt+' 个，疑似空闲 '+freeCnt+' 个'+probeNote);
         }
       }
     }
@@ -3323,21 +3440,27 @@ body:not(.light) .nt-status{color:#8fe6c2}
       });
     });
     ntSetScanView(ntScanView);
+    ntLoadProbeCfg(); ntSyncProbeUI();
+    ['ntProbeEnabled','ntProbeSsdp','ntProbeMdns','ntProbeNetbios','ntProbeWindow'].forEach(function(id){
+      var el=ntEl(id); if(el) el.addEventListener('change', ntReadProbeUI);
+    });
     if(ntEl('ntScan')) ntEl('ntScan').addEventListener('click',function(){
       if(typeof window.scanLanFreeIps!=='function') return;
-      var raw=(ntEl('ntScanTargets')&&ntEl('ntScanTargets').value||'').trim();
+      var rawAll=(ntEl('ntScanTargets')&&ntEl('ntScanTargets').value||'').trim();
+      var raw=(rawAll.split('#')[0]||'').trim();   // 扫描主体，去掉可能残留的选项段
+      var probeOpts=ntBuildProbeOpts();            // 探测开关随参数一并下发
       var estTotal=ntEstimateTotalFromInput(raw);
       ntScanLastSig=''; ntScanListSig=''; ntScanLastItems=[]; ntScanLastSubnet='';
       ntSetScanControlsRunning(true);
       ntStartCountdown(estTotal);
       ntUpdateScanProgress(0, estTotal, '', true);
       ntStartFallbackProgress();
-      ntSetStatus('ntScanStatus', '正在初始化扫描（64 路并发探测）…');
+      ntSetStatus('ntScanStatus', '正在初始化扫描（64 路并发'+(ntProbeCfg.enabled?' + 主动发现':'')+'）…');
       ntRenderScanGrid(ntBuildPlaceholderItems(raw), '', ntScanFilter);
       ntRenderScanList([], estTotal, 0, true, '', ntScanFilter);
       if(ntScanTimer) clearInterval(ntScanTimer);
       ntScanTimer=setInterval(ntPollScanStatus, 150);
-      window.scanLanFreeIps(raw).then(function(r){
+      window.scanLanFreeIps(raw + probeOpts).then(function(r){
         if(!r || !r.ok){
           if(ntScanTimer){ clearInterval(ntScanTimer); ntScanTimer=0; }
           ntStopCountdown(); ntStopFallbackProgress(); ntSetScanControlsRunning(false);
