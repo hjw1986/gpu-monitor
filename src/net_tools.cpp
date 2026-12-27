@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <initializer_list>
+#include <map>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -49,6 +51,17 @@ std::string g_scanSubnet;
 std::string g_scanStatus;
 std::vector<ScanIpItem> g_scanItems;
 std::vector<std::string> g_scanFreeIps;
+
+// ===== 主动发现（mDNS / SSDP / NetBIOS）可配置开关 =====
+// 由前端“高级探测选项”经扫描参数传入；缺省值保证与旧行为一致。
+std::atomic<bool> g_probeEnabled{true};   // 总开关：是否启用 mDNS/SSDP 组播主动发现
+std::atomic<bool> g_probeSsdp{true};      // SSDP（UPnP）组播发现
+std::atomic<bool> g_probeMdns{true};      // mDNS 组播发现
+std::atomic<bool> g_probeNetbios{true};   // 逐 IP NetBIOS 名称 / MAC 查询
+std::atomic<int>  g_probeWindowMs{1200};  // 组播探测窗口（毫秒，0 表示跳过等待）
+std::atomic<int>  g_probeWindowUsed{0};   // 本轮实际使用的探测窗口，供状态回显
+std::atomic<int>  g_scanProbeFound{0};    // 主动发现到的设备数（去重）
+std::string g_scanProbeStage;             // idle / discovering / scanning / done
 
 std::string jsonEscape(const std::string& s) {
   std::string out;
@@ -161,12 +174,9 @@ bool runCmdCaptureUtf8(const std::wstring& cmdLine, std::string* outText = nullp
 
   std::string raw;
   char buf[4096];
-  // 关键修复：必须“边读边等”。旧写法先 WaitForSingleObject 再 ReadFile，
-  // 一旦子进程输出超过管道缓冲（schtasks /query 输出可达数十 KB），
-  // 子进程会卡在写管道上、主线程干等到超时，最终被 TerminateProcess 杀掉，
-  // 导致计划任务列表为空或残缺。
+  // 边读边等，避免 schtasks 等长输出撑满管道导致死锁超时
   BOOL timedOut = FALSE;
-  DWORD startTick = GetTickCount();
+  ULONGLONG startTick = GetTickCount64();
   DWORD exitCode = STILL_ACTIVE;
   auto drain = [&]() {
     for (;;) {
@@ -182,7 +192,7 @@ bool runCmdCaptureUtf8(const std::wstring& cmdLine, std::string* outText = nullp
   for (;;) {
     drain();
     if (GetExitCodeProcess(pi.hProcess, &exitCode) && exitCode != STILL_ACTIVE) break;
-    if (GetTickCount() - startTick >= timeoutMs) { timedOut = TRUE; break; }
+    if (GetTickCount64() - startTick >= timeoutMs) { timedOut = TRUE; break; }
     Sleep(15);
   }
   if (timedOut) {
@@ -190,7 +200,7 @@ bool runCmdCaptureUtf8(const std::wstring& cmdLine, std::string* outText = nullp
     WaitForSingleObject(pi.hProcess, 1000);
     exitCode = 1;
   } else {
-    drain(); // 进程已结束，排空管道里剩余的输出
+    drain();
   }
   if (outExitCode) *outExitCode = exitCode;
   CloseHandle(hRead);
@@ -222,7 +232,7 @@ bool readFileBytes(const std::wstring& path, std::string& out) {
   HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (h == INVALID_HANDLE_VALUE) return false;
   LARGE_INTEGER sz{};
-  if (!GetFileSizeEx(h, &sz) || sz.QuadPart > 16 * 1024 * 1024) {
+  if (!GetFileSizeEx(h, &sz) || sz.QuadPart < 0 || sz.QuadPart > 16 * 1024 * 1024) {
     CloseHandle(h);
     return false;
   }
@@ -312,18 +322,18 @@ struct AdapterNetInfo {
   std::vector<std::string> dns;
 };
 
-// 复用同一个 ICMP 句柄，避免每个 IP 都 IcmpCreateFile/IcmpCloseHandle 的系统调用开销
 int pingIpv4WithHandle(HANDLE hIcmp, const std::string& ip, DWORD timeoutMs = 300) {
   if (hIcmp == INVALID_HANDLE_VALUE) return -1;
   IN_ADDR addr{};
   if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return -1;
   char sendData[16] = "gpumon";
   DWORD replySize = sizeof(ICMP_ECHO_REPLY) + sizeof(sendData) + 16;
-  char replyBuf[64]{};
-  DWORD ret = IcmpSendEcho(hIcmp, addr.s_addr, sendData, sizeof(sendData), nullptr, replyBuf, replySize, timeoutMs);
+  std::vector<unsigned char> replyBuf(replySize, 0);
+  DWORD ret = IcmpSendEcho(hIcmp, addr.s_addr, sendData, sizeof(sendData), nullptr,
+                           replyBuf.data(), replySize, timeoutMs);
   int rtt = -1;
   if (ret > 0) {
-    auto* echo = reinterpret_cast<PICMP_ECHO_REPLY>(replyBuf);
+    auto* echo = reinterpret_cast<PICMP_ECHO_REPLY>(replyBuf.data());
     if (echo->Status == IP_SUCCESS) rtt = static_cast<int>(echo->RoundTripTime);
   }
   return rtt;
@@ -353,9 +363,14 @@ std::string queryMacForIpv4(const std::string& ip) {
 std::string queryHostnameForIpv4(const std::string& ip) {
   IN_ADDR addr{};
   if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return {};
-  hostent* host = gethostbyaddr(reinterpret_cast<const char*>(&addr.S_un.S_addr), sizeof(IN_ADDR), AF_INET);
-  if (!host || !host->h_name) return {};
-  return host->h_name;
+  sockaddr_in sa{};
+  sa.sin_family = AF_INET;
+  sa.sin_addr = addr;
+  char host[NI_MAXHOST]{};
+  if (getnameinfo(reinterpret_cast<const sockaddr*>(&sa), sizeof(sa), host, sizeof(host), nullptr, 0, NI_NAMEREQD) != 0) {
+    return {};
+  }
+  return host;
 }
 
 bool tcpPortOpen(const std::string& ip, unsigned short port, DWORD timeoutMs = 140) {
@@ -390,31 +405,807 @@ bool tcpPortOpen(const std::string& ip, unsigned short port, DWORD timeoutMs = 1
   return open;
 }
 
-std::string classifyScanDevice(const std::string& ip, const std::string& gateway, const std::string& hostname) {
-  if (!gateway.empty() && ip == gateway) return "路由器 / 网关";
-  std::string name = hostname;
-  for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  if (name.find("camera") != std::string::npos || name.find("webcam") != std::string::npos ||
-      name.find("ipc") != std::string::npos || name.find("nvr") != std::string::npos ||
-      name.find("dvr") != std::string::npos || name.find("hikvision") != std::string::npos ||
-      name.find("dahua") != std::string::npos || name.find("reolink") != std::string::npos) {
-    return "摄像头 / NVR（名称识别）";
+// ===================== 局域网主动发现：mDNS / SSDP / NetBIOS =====================
+//
+// 背景：ICMP/ARP 只能判定“是否在线”，拿不到设备身份；标准 DNS 反向解析对家用设备基本失效
+// （路由器、手机、智能家电都不注册 PTR 记录）。这里补充三种局域网内通用的主动发现协议，
+// 采集设备主动公开的名称与类型线索，再交给 classifyScanDevice 归类：
+//   · mDNS    UDP 5353 / 224.0.0.251：反向 PTR 单播查询取 “xxx.local” 主机名；
+//                                     组播探测常见服务类型（打印机 / Apple / Chromecast / HomeKit 等）。
+//   · SSDP    UDP 1900 / 239.255.255.250：组播 M-SEARCH 取 UPnP 设备身份（SERVER / USN / 设备描述 XML）。
+//   · NetBIOS UDP 137：NBSTAT 节点状态查询，取 Windows 计算机名与网卡 MAC。
+//
+// 三者都只读取设备主动公开的信息，报文体量小、超时短，不发送畸形报文，也不做端口漏洞探测。
+
+struct LanProbeInfo {
+  std::string mdnsName;                   // mDNS 反查/服务发现的 “xxx.local” 主机名
+  std::vector<std::string> mdnsServices;  // 该设备声明的 mDNS 服务类型（已转小写）
+  std::string ssdpServer;                 // SSDP 响应 SERVER 头
+  std::string ssdpUsn;                    // SSDP 响应 USN / ST
+  std::string ssdpFriendlyName;           // UPnP 设备描述 friendlyName
+  std::string ssdpModelName;              // UPnP 设备描述 modelName
+  std::string netbiosName;                // NetBIOS 计算机名
+  std::string netbiosMac;                 // NetBIOS 返回的 MAC（ARP 失败时补充）
+};
+
+// 把探测到的信息合并进目标结构（同名/同项保留先到者）。
+void mergeProbeInfo(LanProbeInfo& dst, const LanProbeInfo& src) {
+  if (dst.mdnsName.empty()) dst.mdnsName = src.mdnsName;
+  for (const auto& s : src.mdnsServices) {
+    bool dup = false;
+    for (const auto& d : dst.mdnsServices) {
+      if (d == s) { dup = true; break; }
+    }
+    if (!dup) dst.mdnsServices.push_back(s);
   }
-  if (name.find("router") != std::string::npos || name.find("gateway") != std::string::npos) return "路由器 / 网关";
-  if (name.find("switch") != std::string::npos) return "交换机";
-  if (name.find("access-point") != std::string::npos || name.find("accesspoint") != std::string::npos) return "无线接入点";
-  if (tcpPortOpen(ip, 554)) return "疑似摄像头 / NVR（RTSP）";
-  if (tcpPortOpen(ip, 8000) || tcpPortOpen(ip, 37777) || tcpPortOpen(ip, 34567)) {
-    return "疑似监控设备（管理端口）";
+  if (dst.ssdpServer.empty()) dst.ssdpServer = src.ssdpServer;
+  if (dst.ssdpUsn.empty()) dst.ssdpUsn = src.ssdpUsn;
+  if (dst.ssdpFriendlyName.empty()) dst.ssdpFriendlyName = src.ssdpFriendlyName;
+  if (dst.ssdpModelName.empty()) dst.ssdpModelName = src.ssdpModelName;
+  if (dst.netbiosName.empty()) dst.netbiosName = src.netbiosName;
+  if (dst.netbiosMac.empty()) dst.netbiosMac = src.netbiosMac;
+}
+
+// ---------- 通用 socket 工具 ----------
+
+SOCKET createUdpSocket(unsigned short localPort, bool reuseAddr) {
+  SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (s == INVALID_SOCKET) return INVALID_SOCKET;
+  if (reuseAddr) {
+    BOOL on = TRUE;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&on), sizeof(on));
   }
-  if (tcpPortOpen(ip, 80) || tcpPortOpen(ip, 443)) return "网络设备（Web 管理）";
-  return "在线设备（类型未知）";
+  sockaddr_in local{};
+  local.sin_family = AF_INET;
+  local.sin_addr.s_addr = htonl(INADDR_ANY);
+  local.sin_port = htons(localPort);
+  if (bind(s, reinterpret_cast<const sockaddr*>(&local), sizeof(local)) != 0) {
+    closesocket(s);
+    return INVALID_SOCKET;
+  }
+  return s;
+}
+
+bool joinMulticastGroup(SOCKET s, const std::string& group, const std::string& localIp = std::string()) {
+  ip_mreq mreq{};
+  if (InetPtonA(AF_INET, group.c_str(), &mreq.imr_multiaddr) != 1) return false;
+  if (!localIp.empty() && InetPtonA(AF_INET, localIp.c_str(), &mreq.imr_interface) != 1) {
+    mreq.imr_interface.s_addr = htonl(INADDR_ANY);
+  } else if (localIp.empty()) {
+    mreq.imr_interface.s_addr = htonl(INADDR_ANY);
+  }
+  return setsockopt(s, IPPROTO_IP, IP_ADD_MEMBERSHIP,
+                    reinterpret_cast<const char*>(&mreq), sizeof(mreq)) == 0;
+}
+
+void setSocketTimeout(SOCKET s, DWORD recvMs, DWORD sendMs) {
+  DWORD rv = recvMs;
+  DWORD sv = sendMs;
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&rv), sizeof(rv));
+  setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&sv), sizeof(sv));
+}
+
+std::string ipFromSockaddr(const sockaddr_in& sa) {
+  char buf[INET_ADDRSTRLEN]{};
+  if (InetNtopA(AF_INET, &sa.sin_addr, buf, sizeof(buf)) != nullptr) return buf;
+  return {};
+}
+
+// ---------- DNS 名字编解码（mDNS 报文解析共用） ----------
+
+bool dnsEncodeName(const std::string& name, std::vector<unsigned char>& out) {
+  size_t start = 0;
+  while (start < name.size()) {
+    size_t dot = name.find('.', start);
+    std::string label = name.substr(start, dot == std::string::npos ? std::string::npos : dot - start);
+    if (label.empty() || label.size() > 63) return false;
+    out.push_back(static_cast<unsigned char>(label.size()));
+    out.insert(out.end(), label.begin(), label.end());
+    if (dot == std::string::npos) break;
+    start = dot + 1;
+  }
+  out.push_back(0);
+  return true;
+}
+
+// 读取 DNS 名字，支持 0xC0 压缩指针；nextOff 回填“紧随该名字之后”的偏移。
+// 只允许向前跳转并限制跳数，越界或成环时返回空串（nextOff 退回原偏移）。
+std::string dnsReadName(const unsigned char* buf, size_t len, size_t off, size_t* nextOff) {
+  std::string name;
+  size_t cursor = off;
+  size_t next = off;
+  bool haveNext = false;
+  int hops = 0;
+  while (cursor < len && hops < 160) {
+    unsigned char c = buf[cursor];
+    if ((c & 0xC0) == 0xC0) {
+      if (cursor + 1 >= len) break;
+      if (!haveNext) { next = cursor + 2; haveNext = true; }
+      size_t target = (static_cast<size_t>(c & 0x3F) << 8) | buf[cursor + 1];
+      if (target >= cursor) break;  // 只允许向前跳，防环
+      cursor = target;
+      ++hops;
+      continue;
+    }
+    if (c == 0) {
+      if (!haveNext) { next = cursor + 1; haveNext = true; }
+      break;
+    }
+    if (cursor + 1 + c > len) break;
+    if (!name.empty()) name.push_back('.');
+    name.append(reinterpret_cast<const char*>(buf + cursor + 1), c);
+    cursor += 1 + c;
+    ++hops;
+  }
+  if (nextOff != nullptr) *nextOff = haveNext ? next : off;
+  return name;
+}
+
+std::vector<unsigned char> buildDnsQuery(uint16_t id, const std::string& name,
+                                         uint16_t qtype, uint16_t qclass) {
+  std::vector<unsigned char> q;
+  q.push_back(static_cast<unsigned char>(id >> 8));
+  q.push_back(static_cast<unsigned char>(id & 0xFF));
+  q.push_back(0x00);
+  q.push_back(0x00);  // Flags：标准查询
+  q.push_back(0x00);
+  q.push_back(0x01);  // QDCOUNT
+  q.push_back(0x00);
+  q.push_back(0x00);  // ANCOUNT
+  q.push_back(0x00);
+  q.push_back(0x00);  // NSCOUNT
+  q.push_back(0x00);
+  q.push_back(0x00);  // ARCOUNT
+  if (!dnsEncodeName(name, q)) return {};
+  q.push_back(static_cast<unsigned char>(qtype >> 8));
+  q.push_back(static_cast<unsigned char>(qtype & 0xFF));
+  q.push_back(static_cast<unsigned char>(qclass >> 8));
+  q.push_back(static_cast<unsigned char>(qclass & 0xFF));
+  return q;
+}
+
+// 遍历一条 DNS/mDNS 报文里的全部资源记录，回调 (报文, 长度, 记录名, 类型, rdata 偏移, rdlen)。
+template <typename Fn>
+void forEachDnsRecord(const unsigned char* buf, size_t len, Fn&& fn) {
+  if (len < 12) return;
+  auto rd16 = [buf, len](size_t p) -> uint16_t {
+    if (p + 1 >= len) return 0;
+    return static_cast<uint16_t>((buf[p] << 8) | buf[p + 1]);
+  };
+  uint16_t qd = rd16(4);
+  uint32_t total = static_cast<uint32_t>(rd16(6)) + rd16(8) + rd16(10);
+  size_t off = 12;
+  for (uint16_t i = 0; i < qd; ++i) {
+    size_t next = off;
+    dnsReadName(buf, len, off, &next);
+    if (next <= off) return;
+    off = next + 4;
+    if (off > len) return;
+  }
+  for (uint32_t i = 0; i < total; ++i) {
+    size_t next = off;
+    std::string rname = dnsReadName(buf, len, off, &next);
+    if (next <= off) return;
+    off = next;
+    if (off + 10 > len) return;
+    uint16_t rtype = rd16(off);
+    uint16_t rdlen = rd16(off + 8);
+    size_t rdata = off + 10;
+    if (rdata + rdlen > len) return;
+    fn(buf, len, rname, rtype, rdata, rdlen);
+    off = rdata + rdlen;
+  }
+}
+
+bool endsWithLower(const std::string& s, const char* suffix) {
+  std::string low = toLowerAscii(s);
+  size_t sl = std::strlen(suffix);
+  return low.size() >= sl && low.compare(low.size() - sl, sl, suffix) == 0;
+}
+
+// 解析一条 mDNS 响应：抽取 PTR/SRV/TXT 里的服务类型、主机名与型号，并入 info。
+void parseMdnsResponse(const unsigned char* buf, size_t len, LanProbeInfo& info) {
+  forEachDnsRecord(buf, len,
+                   [&info](const unsigned char* b, size_t l, const std::string& rname,
+                           uint16_t rtype, size_t rdata, uint16_t rdlen) {
+                     (void)rname;
+                     if (rtype == 12 && rdlen > 0) {  // PTR：服务实例名 / 服务类型
+                       size_t nr = rdata;
+                       std::string ptr = dnsReadName(b, l, rdata, &nr);
+                       if (ptr.empty()) return;
+                       std::string low = toLowerAscii(ptr);
+                       for (const auto& d : info.mdnsServices) {
+                         if (d == low) return;
+                       }
+                       info.mdnsServices.push_back(low);
+                     } else if (rtype == 33 && rdlen >= 7) {  // SRV：target 为 “host.local”
+                       size_t nr = rdata + 6;
+                       std::string target = dnsReadName(b, l, rdata + 6, &nr);
+                       if (!target.empty() && endsWithLower(target, ".local") && info.mdnsName.empty()) {
+                         info.mdnsName = target;
+                       }
+                     } else if (rtype == 16) {  // TXT：model= / ty= 等型号键值
+                       size_t p = rdata;
+                       size_t end = rdata + rdlen;
+                       while (p < end) {
+                         unsigned int l2 = b[p++];
+                         if (p + l2 > end) break;
+                         std::string txt(reinterpret_cast<const char*>(b + p), l2);
+                         p += l2;
+                         std::string low = toLowerAscii(txt);
+                         if ((low.size() >= 6 && low.compare(0, 6, "model=") == 0) ||
+                             (low.size() >= 3 && low.compare(0, 3, "ty=") == 0)) {
+                           size_t eq = txt.find('=');
+                           std::string val = eq == std::string::npos ? std::string() : trimAscii(txt.substr(eq + 1));
+                           if (!val.empty()) {
+                             std::string entry = "txt:" + toLowerAscii(val);
+                             bool dup = false;
+                             for (const auto& d : info.mdnsServices) {
+                               if (d == entry) { dup = true; break; }
+                             }
+                             if (!dup) info.mdnsServices.push_back(entry);
+                           }
+                         }
+                       }
+                     }
+                   });
+}
+
+// 从单条 DNS 响应里取第一条 PTR 记录的目标名。
+std::string parseFirstPtrName(const unsigned char* buf, size_t len) {
+  std::string out;
+  forEachDnsRecord(buf, len,
+                   [&out](const unsigned char* b, size_t l, const std::string& rname,
+                          uint16_t rtype, size_t rdata, uint16_t rdlen) {
+                     (void)rname;
+                     if (!out.empty()) return;
+                     if (rtype == 12 && rdlen > 0) {
+                       size_t nr = rdata;
+                       std::string ptr = dnsReadName(b, l, rdata, &nr);
+                       if (!ptr.empty()) out = ptr;
+                     }
+                   });
+  return out;
+}
+
+// 反向名：d.c.b.a.in-addr.arpa
+std::string ipv4ReverseName(const std::string& ip) {
+  IN_ADDR addr{};
+  if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return {};
+  const unsigned char* b = reinterpret_cast<const unsigned char*>(&addr.s_addr);
+  char rev[64]{};
+  std::snprintf(rev, sizeof(rev), "%u.%u.%u.%u.in-addr.arpa", b[0], b[1], b[2], b[3]);
+  return rev;
+}
+
+// 对单个 IP 发 mDNS 反向 PTR 单播查询（QU=1，要求单播响应），取 “xxx.local” 主机名；失败返回空串。
+std::string queryMdnsHostnameForIpv4(const std::string& ip, DWORD timeoutMs = 220) {
+  IN_ADDR addr{};
+  if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return {};
+  std::string rev = ipv4ReverseName(ip);
+  if (rev.empty()) return {};
+
+  SOCKET s = createUdpSocket(0, false);
+  if (s == INVALID_SOCKET) return {};
+  setSocketTimeout(s, timeoutMs, timeoutMs);
+  sockaddr_in dst{};
+  dst.sin_family = AF_INET;
+  dst.sin_port = htons(5353);
+  dst.sin_addr = addr;
+
+  auto query = buildDnsQuery(0x0001, rev, 12 /* PTR */, 0x8001 /* QU | IN */);
+  std::string result;
+  if (!query.empty() &&
+      sendto(s, reinterpret_cast<const char*>(query.data()), static_cast<int>(query.size()), 0,
+             reinterpret_cast<const sockaddr*>(&dst), sizeof(dst)) > 0) {
+    unsigned char buf[2048];
+    int n = recvfrom(s, reinterpret_cast<char*>(buf), sizeof(buf), 0, nullptr, nullptr);
+    if (n >= 12) result = parseFirstPtrName(buf, static_cast<size_t>(n));
+  }
+  closesocket(s);
+  return result;
+}
+
+// 组播 mDNS 服务发现：向 224.0.0.251:5353 发常见服务类型的 PTR 查询，收集各设备响应。
+std::map<std::string, LanProbeInfo> mdnsDiscoverAll(DWORD windowMs = 1200) {
+  static const char* kServices[] = {
+      "_services._dns-sd._udp.local", "_http._tcp.local",          "_ipp._tcp.local",
+      "_printer._tcp.local",          "_pdl-datastream._tcp.local", "_scanner._tcp.local",
+      "_airplay._tcp.local",          "_raop._tcp.local",           "_googlecast._tcp.local",
+      "_hap._tcp.local",              "_airport._tcp.local",        "_sleep-proxy._udp.local",
+      "_smb._tcp.local",              "_workstation._tcp.local",    "_device-info._tcp.local",
+      "_companion-link._tcp.local",   "_adb._tcp.local"};
+  std::map<std::string, LanProbeInfo> result;
+  uint16_t qclass = 0x0001;                // IN，多播响应
+  SOCKET s = createUdpSocket(5353, true);  // 绑标准端口，才能收到多播响应
+  if (s != INVALID_SOCKET) {
+    joinMulticastGroup(s, "224.0.0.251");
+  } else {
+    s = createUdpSocket(0, false);         // 5353 被占用：退化为临时端口 + 请求单播响应
+    qclass = 0x8001;
+  }
+  if (s == INVALID_SOCKET) return result;
+
+  sockaddr_in dst{};
+  dst.sin_family = AF_INET;
+  dst.sin_port = htons(5353);
+  InetPtonA(AF_INET, "224.0.0.251", &dst.sin_addr);
+
+  uint16_t id = 0x2000;
+  for (const char* svc : kServices) {
+    auto q = buildDnsQuery(id++, svc, 12 /* PTR */, qclass);
+    if (!q.empty()) {
+      sendto(s, reinterpret_cast<const char*>(q.data()), static_cast<int>(q.size()), 0,
+             reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
+    }
+  }
+
+  ULONGLONG deadline = GetTickCount64() + windowMs;
+  while (GetTickCount64() < deadline) {
+    ULONGLONG left = deadline - GetTickCount64();
+    DWORD slice = left > 200 ? 200 : static_cast<DWORD>(left);
+    setSocketTimeout(s, slice, 200);
+    unsigned char buf[4096];
+    sockaddr_in from{};
+    int fromLen = sizeof(from);
+    int n = recvfrom(s, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+                     reinterpret_cast<sockaddr*>(&from), &fromLen);
+    if (n <= 0) continue;
+    if (fromLen != sizeof(from) || from.sin_family != AF_INET) continue;
+    std::string ip = ipFromSockaddr(from);
+    if (ip.empty()) continue;
+    parseMdnsResponse(buf, static_cast<size_t>(n), result[ip]);
+  }
+  closesocket(s);
+  return result;
+}
+
+// ---------- SSDP（UPnP 发现） ----------
+
+std::string httpHeaderValue(const std::string& text, const char* name) {
+  std::string lowerName = toLowerAscii(name);
+  size_t pos = 0;
+  while (pos < text.size()) {
+    size_t eol = text.find("\r\n", pos);
+    if (eol == std::string::npos) eol = text.size();
+    std::string line = text.substr(pos, eol - pos);
+    pos = eol + 2;
+    size_t colon = line.find(':');
+    if (colon == std::string::npos) continue;
+    if (toLowerAscii(trimAscii(line.substr(0, colon))) == lowerName) {
+      return trimAscii(line.substr(colon + 1));
+    }
+  }
+  return {};
+}
+
+bool parseHttpUrl(const std::string& url, std::string& host, unsigned short& port, std::string& path) {
+  std::string u = url;
+  size_t scheme = u.find("://");
+  if (scheme != std::string::npos) u = u.substr(scheme + 3);
+  size_t slash = u.find('/');
+  std::string authority = slash == std::string::npos ? u : u.substr(0, slash);
+  path = slash == std::string::npos ? std::string("/") : u.substr(slash);
+  size_t colon = authority.find(':');
+  if (colon != std::string::npos) {
+    host = authority.substr(0, colon);
+    long p = std::strtol(authority.c_str() + colon + 1, nullptr, 10);
+    if (p > 0 && p <= 65535) port = static_cast<unsigned short>(p);
+  } else {
+    host = authority;
+  }
+  return !host.empty();
+}
+
+// 简易 HTTP/1.1 GET（明文端口），用于抓取 SSDP 的 LOCATION 设备描述 XML。
+std::string httpGetText(const std::string& host, unsigned short port, const std::string& path,
+                        DWORD timeoutMs = 900) {
+  IN_ADDR addr{};
+  if (InetPtonA(AF_INET, host.c_str(), &addr) != 1) return {};
+  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) return {};
+  setSocketTimeout(s, timeoutMs, timeoutMs);
+  sockaddr_in dst{};
+  dst.sin_family = AF_INET;
+  dst.sin_port = htons(port);
+  dst.sin_addr = addr;
+  std::string body;
+  if (connect(s, reinterpret_cast<const sockaddr*>(&dst), sizeof(dst)) == 0) {
+    std::string req = "GET " + (path.empty() ? std::string("/") : path) + " HTTP/1.1\r\nHost: " +
+                      host + "\r\nConnection: close\r\nUser-Agent: LanScan/1.0\r\n\r\n";
+    send(s, req.c_str(), static_cast<int>(req.size()), 0);
+    std::string resp;
+    char buf[2048];
+    int n = 0;
+    while ((n = recv(s, buf, sizeof(buf), 0)) > 0) {
+      resp.append(buf, static_cast<size_t>(n));
+      if (resp.size() > 64 * 1024) break;
+    }
+    size_t sp = resp.find("\r\n\r\n");
+    if (sp != std::string::npos) body = resp.substr(sp + 4);
+  }
+  closesocket(s);
+  return body;
+}
+
+std::string extractXmlTag(const std::string& xml, const char* tag) {
+  std::string open = "<";
+  open += tag;
+  size_t p = xml.find(open);
+  if (p == std::string::npos) return {};
+  size_t gt = xml.find('>', p);
+  if (gt == std::string::npos) return {};
+  std::string close = "</";
+  close += tag;
+  size_t e = xml.find(close, gt);
+  if (e == std::string::npos || e <= gt) return {};
+  return trimAscii(xml.substr(gt + 1, e - gt - 1));
+}
+
+// 组播 SSDP M-SEARCH，收集 UPnP 设备响应（SERVER / USN / 设备描述 XML）。
+std::map<std::string, LanProbeInfo> ssdpDiscoverAll(DWORD windowMs = 1500) {
+  std::map<std::string, LanProbeInfo> result;
+  SOCKET s = createUdpSocket(0, true);
+  if (s == INVALID_SOCKET) return result;
+
+  static const char* kSearch =
+      "M-SEARCH * HTTP/1.1\r\n"
+      "HOST: 239.255.255.250:1900\r\n"
+      "MAN: \"ssdp:discover\"\r\n"
+      "MX: 2\r\n"
+      "ST: ssdp:all\r\n"
+      "\r\n";
+  sockaddr_in dst{};
+  dst.sin_family = AF_INET;
+  dst.sin_port = htons(1900);
+  InetPtonA(AF_INET, "239.255.255.250", &dst.sin_addr);
+  for (int i = 0; i < 2; ++i) {  // 连发两次，降低丢包概率
+    sendto(s, kSearch, static_cast<int>(std::strlen(kSearch)), 0,
+           reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
+  }
+
+  int xmlFetched = 0;
+  ULONGLONG deadline = GetTickCount64() + windowMs;
+  while (GetTickCount64() < deadline) {
+    ULONGLONG left = deadline - GetTickCount64();
+    DWORD slice = left > 200 ? 200 : static_cast<DWORD>(left);
+    setSocketTimeout(s, slice, 200);
+    char buf[4096];
+    sockaddr_in from{};
+    int fromLen = sizeof(from);
+    int n = recvfrom(s, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &fromLen);
+    if (n <= 0) continue;
+    std::string ip = ipFromSockaddr(from);
+    if (ip.empty()) continue;
+    std::string text(buf, static_cast<size_t>(n));
+    LanProbeInfo& info = result[ip];
+    std::string server = httpHeaderValue(text, "SERVER");
+    if (!server.empty() && info.ssdpServer.empty()) info.ssdpServer = server;
+    std::string usn = httpHeaderValue(text, "USN");
+    if (!usn.empty() && info.ssdpUsn.empty()) info.ssdpUsn = usn;
+    std::string st = httpHeaderValue(text, "ST");
+    if (!st.empty() && info.ssdpUsn.find(st) == std::string::npos) {
+      info.ssdpUsn += info.ssdpUsn.empty() ? st : (" " + st);
+    }
+    // 抓取设备描述 XML（仅限响应源 IP，最多 8 次，避免拖慢扫描）
+    if (info.ssdpFriendlyName.empty() && xmlFetched < 8) {
+      std::string loc = httpHeaderValue(text, "LOCATION");
+      if (!loc.empty()) {
+        std::string host;
+        std::string path;
+        unsigned short port = 80;
+        if (parseHttpUrl(loc, host, port, path) && host == ip) {
+          ++xmlFetched;
+          std::string xml = httpGetText(host, port, path);
+          if (!xml.empty()) {
+            info.ssdpFriendlyName = extractXmlTag(xml, "friendlyName");
+            info.ssdpModelName = extractXmlTag(xml, "modelName");
+          }
+        }
+      }
+    }
+  }
+  closesocket(s);
+  return result;
+}
+
+// ---------- NetBIOS 节点状态查询（NBSTAT） ----------
+
+// 解析 NBSTAT 响应：跳过 header 与 question，读 answer 的 RDATA 名字表与末尾 MAC。
+bool parseNetbiosResponse(const unsigned char* buf, size_t len, LanProbeInfo& info) {
+  if (len < 12) return false;
+  auto rd16 = [buf, len](size_t p) -> uint16_t {
+    if (p + 1 >= len) return 0;
+    return static_cast<uint16_t>((buf[p] << 8) | buf[p + 1]);
+  };
+  uint16_t qd = rd16(4);
+  if (rd16(6) == 0) return false;  // 无 answer
+  size_t off = 12;
+  for (uint16_t i = 0; i < qd; ++i) {
+    size_t next = off;
+    dnsReadName(buf, len, off, &next);
+    if (next <= off) return false;
+    off = next + 4;
+    if (off > len) return false;
+  }
+  size_t next = off;
+  dnsReadName(buf, len, off, &next);  // answer 名（通常为压缩指针）
+  off = next;
+  if (off + 10 > len) return false;
+  uint16_t rtype = rd16(off);
+  uint16_t rdlen = rd16(off + 8);
+  size_t rdata = off + 10;
+  if (rtype != 0x0021 || rdlen < 1 || rdata + rdlen > len) return false;
+
+  size_t p = rdata;
+  unsigned int numNames = buf[p++];
+  std::string first;
+  for (unsigned int i = 0; i < numNames && p + 18 <= len; ++i) {
+    std::string nm(reinterpret_cast<const char*>(buf + p), 15);
+    unsigned char suffix = buf[p + 15];
+    unsigned short flags = static_cast<unsigned short>((buf[p + 16] << 8) | buf[p + 17]);
+    bool isGroup = (flags & 0x8000) != 0;
+    // 取第一个唯一（非组）名字作为计算机名；suffix 0x00=工作站、0x20=文件服务
+    if (first.empty() && !isGroup && (suffix == 0x00 || suffix == 0x20)) {
+      size_t end = nm.find_last_not_of(' ');
+      if (end != std::string::npos) first = nm.substr(0, end + 1);
+    }
+    p += 18;
+  }
+  if (!first.empty()) info.netbiosName = first;
+
+  size_t macOff = rdata + rdlen - 6;
+  if (macOff >= rdata + 1 && macOff + 6 <= len) {
+    const unsigned char* m = buf + macOff;
+    bool allZero = true;
+    for (int i = 0; i < 6; ++i) {
+      if (m[i] != 0) { allZero = false; break; }
+    }
+    if (!allZero) {
+      char mac[18]{};
+      std::snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
+                    m[0], m[1], m[2], m[3], m[4], m[5]);
+      info.netbiosMac = mac;
+    }
+  }
+  return !info.netbiosName.empty() || !info.netbiosMac.empty();
+}
+
+// 向 ip:137 发 NBSTAT 查询，取 NetBIOS 计算机名与网卡 MAC。
+bool netbiosQuery(const std::string& ip, LanProbeInfo& info, DWORD timeoutMs = 220) {
+  IN_ADDR addr{};
+  if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return false;
+
+  // 报文：header(12) + 通配名 "*"（编码为 CK + 15*AA）(34) + QTYPE 0x0021 + QCLASS 0x0001
+  unsigned char req[50] = {0};
+  size_t p = 0;
+  req[p++] = 0x82;
+  req[p++] = 0x1A;  // Transaction ID（任意，取非 0 值）
+  req[p++] = 0x00;
+  req[p++] = 0x00;  // Flags：查询
+  req[p++] = 0x00;
+  req[p++] = 0x01;  // QDCOUNT
+  req[p++] = 0x00;
+  req[p++] = 0x00;  // ANCOUNT
+  req[p++] = 0x00;
+  req[p++] = 0x00;  // NSCOUNT
+  req[p++] = 0x00;
+  req[p++] = 0x00;  // ARCOUNT
+  req[p++] = 0x20;  // 名字长度 32
+  req[p++] = 'C';
+  req[p++] = 'K';   // '*'（0x2A）的 NetBIOS 编码
+  for (int i = 0; i < 15; ++i) {
+    req[p++] = 'A';
+    req[p++] = 'A';  // 15 个 0x00 的编码
+  }
+  req[p++] = 0x00;  // 名字结束
+  req[p++] = 0x00;
+  req[p++] = 0x21;  // QTYPE = NBSTAT
+  req[p++] = 0x00;
+  req[p++] = 0x01;  // QCLASS = IN
+
+  SOCKET s = createUdpSocket(0, false);
+  if (s == INVALID_SOCKET) return false;
+  setSocketTimeout(s, timeoutMs, timeoutMs);
+  sockaddr_in dst{};
+  dst.sin_family = AF_INET;
+  dst.sin_port = htons(137);
+  dst.sin_addr = addr;
+
+  bool ok = false;
+  if (sendto(s, reinterpret_cast<const char*>(req), static_cast<int>(p), 0,
+             reinterpret_cast<const sockaddr*>(&dst), sizeof(dst)) > 0) {
+    unsigned char buf[1024];
+    int n = recvfrom(s, reinterpret_cast<char*>(buf), sizeof(buf), 0, nullptr, nullptr);
+    if (n > 12) ok = parseNetbiosResponse(buf, static_cast<size_t>(n), info);
+  }
+  closesocket(s);
+  return ok;
+}
+
+bool nameHasAny(const std::string& lowered, std::initializer_list<const char*> keys) {
+  for (const char* k : keys) {
+    if (k != nullptr && *k != '\0' && lowered.find(k) != std::string::npos) return true;
+  }
+  return false;
+}
+
+// 取 MAC 的前三个字节（OUI 厂商标识），返回大写无分隔的 6 个十六进制字符，如 "C83A35"。
+std::string macOui(const std::string& mac) {
+  std::string oui;
+  for (char c : mac) {
+    if (c == ':' || c == '-' || c == ' ') continue;
+    if (oui.size() >= 6) break;
+    oui += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  }
+  return oui.size() == 6 ? oui : std::string();
+}
+
+// 判断 MAC 是否为「本地管理位」地址（首字节第 1 位为 1）。
+// 手机 / 平板 / 部分 IoT 开启「私有地址/随机 MAC」后即为该类地址，真实厂商 OUI 被抹掉。
+bool isRandomizedMac(const std::string& mac) {
+  unsigned int b0 = 0;
+  if (mac.size() >= 2 && std::sscanf(mac.c_str(), "%2x", &b0) == 1) {
+    return (b0 & 0x02) != 0;
+  }
+  return false;
+}
+
+// 按设备厂商 OUI 强分类：仅收录指向性明确的厂商前缀，返回八类之一，不命中返回空串。
+// 摄像头 / 打印机厂商指向性最强；网络厂商（家用路由/AP、交换机）单独成组。
+std::string classifyByVendorOui(const std::string& oui) {
+  if (oui.empty()) return {};
+  static const char* kCameraOui[] = {
+      // 海康威视 Hikvision
+      "001A2A", "2857BE", "38C497", "54C415", "C0A0BB", "C42F90", "7C7F64",
+      // 大华 Dahua / 乐成
+      "3CDFC9", "4C11BF", "807B7E", "9C1416", "E0508B",
+      // 锐明 / Reolink / 安讯士 AXIS
+      "EC71DB", "00408C", "ACCC8E"};
+  static const char* kPrinterOui[] = {
+      // 理光 Ricoh / 佳能 Canon / 爱普生 Epson / 兄弟 Brother
+      "00904F", "00878D", "001E0E", "000074", "008092", "30055C"};
+  static const char* kSwitchOui[] = {
+      // Cisco（交换机/数通）
+      "001EC1", "0014F2", "00500F", "0023AB",
+      // H3C / 华为数通常见段
+      "5866BA", "00E0FC", "04F938"};
+  static const char* kApRouterOui[] = {
+      // TP-Link / Mercury 水星
+      "50C7BF", "6032B1", "C06118", "EC086B", "F4F26D", "F4EC38", "984827", "A0F3C1",
+      // Tenda 腾达
+      "C83A35", "00B00C", "081075",
+      // D-Link / Netgear / ASUS 华硕（家用路由/AP）
+      "001346", "0015E9", "908D7E", "FC7516", "001F33", "28C68F", "44A56E",
+      "049226", "000C6E", "AC2205", "C86000", "D0176A"};
+  for (const char* p : kCameraOui) if (oui == p) return "摄像头";
+  for (const char* p : kPrinterOui) if (oui == p) return "打印机";
+  for (const char* p : kSwitchOui) if (oui == p) return "交换机";
+  for (const char* p : kApRouterOui) if (oui == p) return "AP/Wi-Fi";
+  return {};
+}
+
+// 取 IPv4 最后一段主机号（如 192.168.2.1 -> 1），非法返回 -1。
+int ipv4LastOctet(const std::string& ip) {
+  size_t dot = ip.rfind('.');
+  if (dot == std::string::npos || dot + 1 >= ip.size()) return -1;
+  bool digits = true;
+  for (size_t i = dot + 1; i < ip.size(); ++i) {
+    if (!std::isdigit(static_cast<unsigned char>(ip[i]))) { digits = false; break; }
+  }
+  if (!digits) return -1;
+  int v = std::atoi(ip.c_str() + dot + 1);
+  return (v >= 0 && v <= 255) ? v : -1;
+}
+
+// 设备类型归类：统一输出「路由器 / 交换机 / AP/Wi-Fi / 摄像头 / 手机 / 打印机 / 电脑/服务器 / 未知」八类。
+// 判定顺序：网关 IP → 主动发现（SSDP/mDNS 服务）→ 名称关键字（DNS/mDNS/NetBIOS/SSDP 汇总）→
+//           摄像头/打印机厂商 OUI → 专用端口 → 网络设备 OUI → 电脑/服务器通用端口 → 首末地址兜底 → 未知。
+std::string classifyScanDevice(const std::string& ip, const std::string& gateway,
+                               const std::string& hostname, const std::string& mac,
+                               const LanProbeInfo* probe = nullptr) {
+  // —— 0) 网关地址：最可靠的路由器判据 ——
+  if (!gateway.empty() && ip == gateway) return "路由器";
+
+  // 汇总所有来源的名称证据：DNS 反查 + mDNS 主机名 + NetBIOS 计算机名 + SSDP 友好名/型号/USN + mDNS 服务名。
+  // 单一来源常为空（家用设备普遍不注册 DNS 反查），合并后按名称判类别的命中率显著提高。
+  // 注意：SSDP 的 SERVER 头描述的是操作系统/软件栈（常含 Linux、Windows），不并入关键字，
+  // 否则大量基于 Linux 固件的智能设备会被误判成“电脑/服务器”。
+  std::string name = toLowerAscii(hostname);
+  std::string svc;
+  if (probe != nullptr) {
+    name += " " + toLowerAscii(probe->mdnsName);
+    name += " " + toLowerAscii(probe->netbiosName);
+    name += " " + toLowerAscii(probe->ssdpFriendlyName);
+    name += " " + toLowerAscii(probe->ssdpModelName);
+    name += " " + toLowerAscii(probe->ssdpUsn);
+    for (const auto& s : probe->mdnsServices) {
+      svc += s;
+      svc += ' ';
+      name += s;
+      name += ' ';
+    }
+  }
+
+  // —— 0.5) 主动发现得到的高置信类型证据（指向明确者优先于通用名称关键字） ——
+  if (name.find("internetgatewaydevice") != std::string::npos) return "路由器";  // UPnP 网关设备
+  if (svc.find("_airport") != std::string::npos || svc.find("_sleep-proxy") != std::string::npos)
+    return "路由器";                                                             // Apple 基站/睡眠代理
+  if (svc.find("_ipp") != std::string::npos || svc.find("_printer") != std::string::npos ||
+      svc.find("_pdl-datastream") != std::string::npos || svc.find("_scanner") != std::string::npos)
+    return "打印机";                                                             // IPP / LPD / 扫描
+
+  // —— 1) 按名称关键字识别 ——
+  if (nameHasAny(name, {"router", "gateway", "tp-link", "tplink", "tenda", "mercury",
+                        "netgear", "linksys", "dlink", "d-link", "asus", "mi-router",
+                        "miwifi", "xiaomi-router", "openwrt", "padavan", "mikrotik",
+                        "routeros", "hiwifi", "fast-", "路由", "网关", "光猫", "宽带猫"}))
+    return "路由器";
+  if (nameHasAny(name, {"switch", "cisco", "h3c", "huawei-switch", "sw-", "-sw",
+                        "ethernet-switch", "交换"}))
+    return "交换机";
+  if (nameHasAny(name, {"access-point", "accesspoint", "access point", "wifi", "wi-fi",
+                        "wireless", "wlan", "ssid", "unifi", "mesh", "repeater", "wap",
+                        "airport", "ap-", "-ap", "wifi-ap", "无线ap", "无线接入"}))
+    return "AP/Wi-Fi";
+  if (nameHasAny(name, {"camera", "webcam", "ipc", "nvr", "dvr", "hikvision", "dahua",
+                        "reolink", "ezviz", "cctv", "yoosee", "v380", "onvif",
+                        "摄像", "监控", "探头", "ip-camera", "ipc-"}))
+    return "摄像头";
+  if (nameHasAny(name, {"printer", "print-", "-print", "canon", "epson", "brother",
+                        "lexmark", "xerox", "ricoh", "kyocera", "hp-", "hpprinter",
+                        "mfc-", "laserjet", "打印"}))
+    return "打印机";
+  if (nameHasAny(name, {"iphone", "ipad", "ipod", "android", "smartphone", "phone-",
+                        "-phone", "xiaomi", "redmi", "poco", "huawei", "honor", "oppo",
+                        "vivo", "realme", "oneplus", "meizu", "galaxy", "pixel-",
+                        "手机", "平板"}))
+    return "手机";
+  if (nameHasAny(name, {"desktop", "laptop", "notebook", "server", "workstation", "macbook",
+                        "imac", "thinkpad", "surface", "pc-", "-pc", "windows", "ubuntu",
+                        "linux", "debian", "centos", "raspberry", "nuc-", "win-",
+                        "电脑", "主机", "服务器"}))
+    return "电脑/服务器";
+
+  // —— 2) 指向性最强的摄像头 / 打印机厂商 OUI（优先于通用电脑端口，避免 NVR 开 445 被误判） ——
+  const std::string oui = macOui(mac);
+  std::string vendorType = classifyByVendorOui(oui);
+  if (vendorType == "摄像头" || vendorType == "打印机") return vendorType;
+
+  // —— 3) 主机名/OUI 不足时，按最通用的专用服务端口推断（控制探测数量，避免拖慢扫描） ——
+  if (tcpPortOpen(ip, 554) || tcpPortOpen(ip, 37777))
+    return "摄像头";                                                             // RTSP / 海康大华私有
+  if (tcpPortOpen(ip, 8000) || tcpPortOpen(ip, 34567))
+    return "摄像头";                                                             // 常见监控/Onvif 管理端口
+  if (tcpPortOpen(ip, 9100) || tcpPortOpen(ip, 631))
+    return "打印机";                                                             // RAW / IPP
+
+  // —— 3.1) 移动设备特征端口（手机/平板）：iPhone lockdownd 62078、Android ADB 5555 ——
+  if (tcpPortOpen(ip, 62078) || tcpPortOpen(ip, 5555))
+    return "手机";
+
+  // —— 4) 网络设备厂商 OUI：非网关的家用路由/AP、数通交换机 ——
+  if (!vendorType.empty()) return vendorType;
+
+  // —— 5) 电脑/服务器通用端口 ——
+  if (tcpPortOpen(ip, 445) || tcpPortOpen(ip, 3389) || tcpPortOpen(ip, 22))
+    return "电脑/服务器";                                                        // SMB / RDP / SSH
+
+  // —— 6) 网段首/末典型地址兜底为路由器 ——
+  // 修正：不再要求系统网关为空；.1/.254 是家用路由器最强先验，即使取不到网关也应命中，
+  // 否则真实路由器会因名称/端口/OUI 全无证据而落到“未知”。
+  {
+    int last = ipv4LastOctet(ip);
+    if (last == 1 || last == 254) return "路由器";
+  }
+
+  // —— 7) 随机/私有 MAC（多为手机、平板、IoT 的隐私地址）无主机名与端口时无法可靠区分，仍归未知 ——
+  (void)isRandomizedMac;
+  return "未知";
 }
 
 std::vector<AdapterNetInfo> queryAdapters(bool checkGatewayPing = true, bool includeDisconnected = false) {
   std::vector<AdapterNetInfo> out;
-  // 注意：必须带 GAA_FLAG_INCLUDE_GATEWAYS，否则 FirstGatewayAddress 恒为空，
-  // 网关/默认网卡（is_default）判定会全部失败，进而导致“网扫描 / 网卡 / DNS”三项功能拿不到默认网卡。
   ULONG flags = GAA_FLAG_INCLUDE_PREFIX | GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
   ULONG bufLen = 64 * 1024;
   std::vector<unsigned char> buf(bufLen);
@@ -515,6 +1306,16 @@ std::string buildScanResultJsonLocked() {
   json += ",\"progress\":" + std::to_string(pct);
   json += ",\"subnet\":\"" + jsonEscape(g_scanSubnet) + "\"";
   json += ",\"status\":\"" + jsonEscape(g_scanStatus) + "\"";
+  // 主动发现（mDNS / SSDP / NetBIOS）配置与阶段回显，供前端开关与状态提示使用。
+  int winUsed = g_probeWindowUsed.load();
+  if (winUsed <= 0) winUsed = g_probeWindowMs.load();
+  json += ",\"probe_stage\":\"" + jsonEscape(g_scanProbeStage) + "\"";
+  json += ",\"probe_enabled\":" + std::string(g_probeEnabled.load() ? "true" : "false");
+  json += ",\"probe_ssdp\":" + std::string(g_probeSsdp.load() ? "true" : "false");
+  json += ",\"probe_mdns\":" + std::string(g_probeMdns.load() ? "true" : "false");
+  json += ",\"probe_netbios\":" + std::string(g_probeNetbios.load() ? "true" : "false");
+  json += ",\"probe_window_ms\":" + std::to_string(winUsed);
+  json += ",\"probe_found\":" + std::to_string(g_scanProbeFound.load());
   json += ",\"items\":[";
   for (size_t i = 0; i < g_scanItems.size(); ++i) {
     if (i) json += ",";
@@ -538,18 +1339,113 @@ std::string buildScanResultJsonLocked() {
   return json;
 }
 
+// 解析扫描参数中的“高级探测选项”，并写入全局配置：
+//   192.168.1.10-80#probe=1;ssdp=1;mdns=1;nb=1;win=1200
+// '#' 之前为 IP / 范围主体，'#' 之后为探测开关；未出现的项保持当前值不变。
+// 兼容旧调用：不含 '#' 时整串即为主体，探测配置沿用上一次设置。
+std::string applyScanProbeOptions(const std::string& spec) {
+  size_t hash = spec.find('#');
+  if (hash == std::string::npos) return trimAscii(spec);
+  std::string target = trimAscii(spec.substr(0, hash));
+  std::string opts = spec.substr(hash + 1);
+  size_t pos = 0;
+  while (pos <= opts.size()) {
+    size_t sep = opts.find_first_of(";,&", pos);
+    std::string kv = trimAscii(opts.substr(pos, sep == std::string::npos ? std::string::npos : sep - pos));
+    if (!kv.empty()) {
+      std::string key = kv, val = "1";
+      size_t eq = kv.find('=');
+      if (eq != std::string::npos) {
+        key = trimAscii(kv.substr(0, eq));
+        val = trimAscii(kv.substr(eq + 1));
+      }
+      std::string lk = toLowerAscii(key);
+      std::string lv = toLowerAscii(val);
+      bool on = !(val == "0" || lv == "false" || lv == "off" || lv == "no");
+      if (lk == "probe" || lk == "enable" || lk == "enabled" || lk == "on") {
+        g_probeEnabled.store(on);
+      } else if (lk == "ssdp") {
+        g_probeSsdp.store(on);
+      } else if (lk == "mdns") {
+        g_probeMdns.store(on);
+      } else if (lk == "nb" || lk == "netbios") {
+        g_probeNetbios.store(on);
+      } else if (lk == "win" || lk == "window" || lk == "windowms" || lk == "ms") {
+        long v = std::strtol(val.c_str(), nullptr, 10);
+        if (v < 0) v = 0;
+        if (v > 5000) v = 5000;
+        g_probeWindowMs.store(static_cast<int>(v));
+      }
+    }
+    if (sep == std::string::npos) break;
+    pos = sep + 1;
+  }
+  return target;
+}
+
 void runScanTargetsWorker(const std::vector<std::string>& targets, const std::string& label, const std::string& gateway) {
-  std::vector<ScanIpItem> items(targets.size());
-  for (size_t i = 0; i < targets.size(); ++i) items[i].ip = targets[i];
+  std::vector<ScanIpItem> initItems(targets.size());
+  for (size_t i = 0; i < targets.size(); ++i) initItems[i].ip = targets[i];
 
   g_scanTotal.store(static_cast<int>(targets.size()));
   g_scanDone.store(0);
   {
     std::lock_guard<std::mutex> lk(g_scanMutex);
     g_scanSubnet = label;
-    g_scanItems = items;
+    g_scanItems = std::move(initItems);
     g_scanFreeIps.clear();
-    g_scanStatus = "正在并发 Ping 扫描 " + std::to_string(targets.size()) + " 个 IP…";
+    g_scanProbeStage = "idle";
+    g_scanStatus = "正在初始化扫描 " + std::to_string(targets.size()) + " 个 IP…";
+  }
+  g_scanProbeFound.store(0);
+
+  // 主动发现阶段（可开关）：SSDP 与 mDNS 两次组播发现并行执行（各自独立 socket），
+  // 设备自报的名称、服务类型与 UPnP 身份在这里一次性收集完，供后续逐 IP 归类使用。
+  // 是否执行、以及探测窗口时长，都来自前端“高级探测选项”，缺省为开启 + 1200ms。
+  std::map<std::string, LanProbeInfo> ssdpMap;
+  std::map<std::string, LanProbeInfo> mdnsMap;
+  const bool probeOn = g_probeEnabled.load();
+  const bool doSsdp = probeOn && g_probeSsdp.load();
+  const bool doMdns = probeOn && g_probeMdns.load();
+  const bool doNb = probeOn && g_probeNetbios.load();
+  int winMs = g_probeWindowMs.load();
+  if (winMs < 0) winMs = 0;
+  if (winMs > 5000) winMs = 5000;
+  g_probeWindowUsed.store(winMs);
+  if (doSsdp || doMdns) {
+    {
+      std::lock_guard<std::mutex> lk(g_scanMutex);
+      g_scanProbeStage = "discovering";
+      std::string who = doSsdp ? "SSDP" : "";
+      if (doSsdp && doMdns) who += " / ";
+      if (doMdns) who += "mDNS";
+      if (winMs > 0) {
+        g_scanStatus = "正在探测局域网设备（" + who + "，窗口 " + std::to_string(winMs) + "ms）…";
+      } else {
+        g_scanStatus = "正在探测局域网设备（" + who + "，不等待）…";
+      }
+    }
+    std::thread tSsdp;
+    std::thread tMdns;
+    if (doSsdp) tSsdp = std::thread([&ssdpMap, winMs]() { ssdpMap = ssdpDiscoverAll(static_cast<DWORD>(winMs)); });
+    if (doMdns) tMdns = std::thread([&mdnsMap, winMs]() { mdnsMap = mdnsDiscoverAll(static_cast<DWORD>(winMs)); });
+    if (tSsdp.joinable()) tSsdp.join();
+    if (tMdns.joinable()) tMdns.join();
+    std::map<std::string, bool> found;
+    for (const auto& kv : ssdpMap) found[kv.first] = true;
+    for (const auto& kv : mdnsMap) found[kv.first] = true;
+    g_scanProbeFound.store(static_cast<int>(found.size()));
+    std::lock_guard<std::mutex> lk(g_scanMutex);
+    g_scanProbeStage = "scanning";
+    if (!found.empty()) {
+      g_scanStatus = "主动发现 " + std::to_string(found.size()) + " 台设备，开始逐 IP 扫描…";
+    } else {
+      g_scanStatus = "未发现主动上报设备，开始逐 IP 扫描…";
+    }
+  } else {
+    std::lock_guard<std::mutex> lk(g_scanMutex);
+    g_scanProbeStage = "scanning";
+    g_scanStatus = "主动发现已关闭，直接并发 Ping 扫描 " + std::to_string(targets.size()) + " 个 IP…";
   }
 
   std::atomic<size_t> nextIdx{0};
@@ -557,45 +1453,71 @@ void runScanTargetsWorker(const std::vector<std::string>& targets, const std::st
   if (threadCount == 0) threadCount = 1;
   std::vector<std::thread> pool;
   pool.reserve(threadCount);
-  const DWORD kPingTimeout = 300; // 不在线 IP 的最坏等待；64 并发下整段 /24 约 1~2 秒
+  const DWORD kPingTimeout = 300;
   for (unsigned int t = 0; t < threadCount; ++t) {
     pool.emplace_back([&]() {
-      HANDLE hIcmp = IcmpCreateFile(); // 每个工作线程复用一个句柄
-      DWORD lastPush = GetTickCount();
+      HANDLE hIcmp = IcmpCreateFile();
+      ULONGLONG lastPush = GetTickCount64();
       while (true) {
         if (g_scanCancel.load()) break;
         size_t i = nextIdx.fetch_add(1);
         if (i >= targets.size()) break;
-        int rtt = -1;
-        if (hIcmp != INVALID_HANDLE_VALUE) {
-          rtt = pingIpv4WithHandle(hIcmp, targets[i], kPingTimeout);
-        } else {
-          rtt = pingIpv4Once(targets[i], kPingTimeout); // 极端情况下句柄创建失败的兜底
-        }
-        std::string mac = queryMacForIpv4(targets[i]);
-        bool online = rtt >= 0 || !mac.empty();
+        const std::string& targetIp = targets[i];
+        std::string mac = queryMacForIpv4(targetIp);
+        bool isGateway = (!gateway.empty() && targetIp == gateway);
+        int rtt = (hIcmp != INVALID_HANDLE_VALUE)
+                      ? pingIpv4WithHandle(hIcmp, targetIp, kPingTimeout)
+                      : pingIpv4Once(targetIp, kPingTimeout);
+        // 网关（路由器）常对局域网 ICMP/ARP 扫描静默或限速，这里以系统网关地址为准强制判活，
+        // 避免把真实默认网关误标成空闲 IP。
+        bool online = rtt >= 0 || !mac.empty() || isGateway;
         std::string hostname;
         std::string deviceType;
         std::string deviceName;
         if (online) {
-          hostname = queryHostnameForIpv4(targets[i]);
-          deviceType = classifyScanDevice(targets[i], gateway, hostname);
+          // 合并该 IP 的主动发现结果（组播阶段已有 + 本次单播探测）
+          LanProbeInfo probe;
+          auto sit = ssdpMap.find(targetIp);
+          if (sit != ssdpMap.end()) mergeProbeInfo(probe, sit->second);
+          auto mit = mdnsMap.find(targetIp);
+          if (mit != mdnsMap.end()) mergeProbeInfo(probe, mit->second);
+          // NetBIOS：取 Windows 计算机名与网卡 MAC（单次超时 220ms，随线程池并发）；
+          // 受“高级探测选项”中的 NetBIOS 开关控制，关闭时不发起该查询。
+          if (doNb) netbiosQuery(targetIp, probe);
+          // 主机名：标准 DNS 反查 → mDNS 反查 → NetBIOS 名，逐级兜底
+          hostname = queryHostnameForIpv4(targetIp);
+          if (hostname.empty()) {
+            std::string mdnsHost;
+            if (doMdns) mdnsHost = queryMdnsHostnameForIpv4(targetIp);
+            if (!mdnsHost.empty()) {
+              hostname = mdnsHost;
+              if (probe.mdnsName.empty()) probe.mdnsName = mdnsHost;
+            } else if (!probe.netbiosName.empty()) {
+              hostname = probe.netbiosName;
+            }
+          }
+          // MAC：ARP 取不到时用 NetBIOS 返回的网卡地址补充
+          if (mac.empty() && !probe.netbiosMac.empty()) mac = probe.netbiosMac;
+          deviceType = classifyScanDevice(targetIp, gateway, hostname, mac, &probe);
+          if (isGateway && deviceType == "未知") deviceType = "路由器";
           deviceName = !hostname.empty() ? hostname : deviceType;
         }
-        DWORD now = GetTickCount();
+        ULONGLONG now = GetTickCount64();
         {
           std::lock_guard<std::mutex> lk(g_scanMutex);
-          items[i].rttMs = rtt;
-          items[i].alive = online;
-          items[i].state = online ? 1 : 2;
-          items[i].mac = std::move(mac);
-          items[i].hostname = std::move(hostname);
-          items[i].deviceName = std::move(deviceName);
-          items[i].deviceType = std::move(deviceType);
+          if (i < g_scanItems.size()) {
+            ScanIpItem& slot = g_scanItems[i];
+            slot.rttMs = rtt;
+            slot.alive = online;
+            slot.state = online ? 1 : 2;
+            slot.mac = std::move(mac);
+            slot.hostname = std::move(hostname);
+            slot.deviceName = std::move(deviceName);
+            slot.deviceType = std::move(deviceType);
+          }
           int d = g_scanDone.fetch_add(1) + 1;
           if (d % 8 == 0 || d == static_cast<int>(targets.size()) || now - lastPush >= 100) {
             lastPush = now;
-            g_scanItems = items;
             g_scanStatus = "正在扫描 " + label + "（" + std::to_string(d) + "/" + std::to_string(targets.size()) + "）";
           }
         }
@@ -606,14 +1528,21 @@ void runScanTargetsWorker(const std::vector<std::string>& targets, const std::st
   for (auto& th : pool) th.join();
 
   std::vector<std::string> freeIps;
-  for (const auto& it : items) {
-    if (it.state == 2) freeIps.push_back(it.ip);
-  }
   {
     std::lock_guard<std::mutex> lk(g_scanMutex);
-    g_scanItems = std::move(items);
+    for (const auto& it : g_scanItems) {
+      if (it.state == 2) freeIps.push_back(it.ip);
+    }
     g_scanFreeIps = std::move(freeIps);
-    g_scanStatus = g_scanCancel.load() ? "扫描已取消" : "扫描完成";
+    g_scanProbeStage = "done";
+    int probed = g_scanProbeFound.load();
+    if (g_scanCancel.load()) {
+      g_scanStatus = "扫描已取消";
+    } else if (probed > 0) {
+      g_scanStatus = "扫描完成（主动发现 " + std::to_string(probed) + " 台设备）";
+    } else {
+      g_scanStatus = "扫描完成";
+    }
   }
   g_scanRunning.store(false);
 }
@@ -866,8 +1795,6 @@ std::string scanSubnetJson() {
     return buildScanResultJsonLocked();
   }
   g_scanCancel.store(false);
-  // 扫描场景不需要逐块网卡 ping 网关（多虚拟网卡时会串行空等数百毫秒~数秒），
-  // 只要拿到默认网卡的 IPv4 与网段即可，故传 false 跳过网关可达性检测。
   auto adapters = queryAdapters(false);
   std::string localIp;
   std::string gatewayIp;
@@ -910,6 +1837,11 @@ std::string scanSubnetJson() {
     return "{\"ok\":false,\"error\":\"未能生成有效的扫描地址范围\"}";
   }
   std::string subnet = hostOrderToIpv4(network) + "/" + std::to_string(prefix);
+  // 系统取不到网关时（极少数网卡/虚拟化环境），用本网段首个可用地址作推断网关，
+  // 使常见的 .1 路由器即使静默也能被标记在线并归类为路由器。
+  if (gatewayIp.empty() && prefix < 31) {
+    gatewayIp = hostOrderToIpv4(network + 1);
+  }
   std::thread(runScanTargetsWorker, std::move(targets), subnet, gatewayIp).detach();
   std::lock_guard<std::mutex> lk(g_scanMutex);
   return buildScanResultJsonLocked();
@@ -921,11 +1853,13 @@ std::string scanTargetsJson(const std::string& targetsSpec) {
     return buildScanResultJsonLocked();
   }
   g_scanCancel.store(false);
+  // 若参数中携带探测选项（形如 ...#probe=1;mdns=0;win=800），先剥离并写入全局配置。
+  const std::string scanSpec = applyScanProbeOptions(targetsSpec);
   std::vector<std::string> targets;
   size_t pos = 0;
-  while (pos < targetsSpec.size()) {
-    size_t comma = targetsSpec.find_first_of(",;\n\r", pos);
-    std::string tok = trimAscii(targetsSpec.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos));
+  while (pos < scanSpec.size()) {
+    size_t comma = scanSpec.find_first_of(",;\n\r", pos);
+    std::string tok = trimAscii(scanSpec.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos));
     if (!tok.empty()) {
       size_t dash = tok.find('-');
       if (dash != std::string::npos) {
@@ -951,6 +1885,33 @@ std::string scanTargetsJson(const std::string& targetsSpec) {
   for (const auto& adapter : queryAdapters(false)) {
     if (adapter.isDefault) { gatewayIp = adapter.gateway; break; }
   }
+  // 修正：自定义范围扫描此前不补网关兜底，一旦默认网卡取不到网关（多网卡/虚拟网卡/无默认网关），
+  // 真实路由器既不会命中“网关==IP”判据，也会因 ICMP/ARP 静默被误判成“空闲 IP”，从而从列表消失。
+  // 这里按范围推断网关（优先最后一段为 1，其次组内最小地址），并确保它在扫描列表内以强制判活。
+  if (gatewayIp.empty() && !targets.empty()) {
+    std::string inferred;
+    uint32_t inferredVal = 0;
+    for (const auto& t : targets) {
+      if (ipv4LastOctet(t) == 1) {
+        uint32_t v = ipv4ToHostOrder(t);
+        if (inferred.empty() || v < inferredVal) { inferred = t; inferredVal = v; }
+      }
+    }
+    if (inferred.empty()) {
+      for (const auto& t : targets) {
+        uint32_t v = ipv4ToHostOrder(t);
+        if (v == 0) continue;
+        if (inferred.empty() || v < inferredVal) { inferred = t; inferredVal = v; }
+      }
+    }
+    gatewayIp = inferred;
+    if (!gatewayIp.empty()) {
+      bool present = false;
+      for (const auto& t : targets) { if (t == gatewayIp) { present = true; break; } }
+      if (!present) targets.push_back(gatewayIp);
+    }
+  }
+
   std::thread(runScanTargetsWorker, std::move(targets), "自定义范围", gatewayIp).detach();
   std::lock_guard<std::mutex> lk(g_scanMutex);
   return buildScanResultJsonLocked();
@@ -1076,7 +2037,6 @@ std::string resetHostsDefaultJson() {
 }
 
 std::string networkInfoJson() {
-  // Adapter details and default-gateway detection should not wait for ICMP replies.
   auto adapters = queryAdapters(false, true);
   std::string json = "{\"ok\":true,\"items\":[";
   for (size_t i = 0; i < adapters.size(); ++i) {
@@ -1177,10 +2137,6 @@ std::string startupAddJson(const std::string& name, const std::string& command) 
   return "{\"ok\":true}";
 }
 
-// 通过 schtasks.exe 命令行启用/禁用计划任务。
-// 兼容不含 taskschd.h / comdef.h 的精简版 MinGW-w64 工具链。
-// fullPath 形如 "\Folder\TaskName"（含前导反斜杠）。
-// 成功返回空串；失败返回 UTF-8 中文错误说明。
 static std::string setScheduledTaskEnabledCom(const std::wstring& fullPath, bool enabled) {
   std::wstring normPath = fullPath;
   while (!normPath.empty() && (normPath[0] == L'\\' || normPath[0] == L'/')) {
@@ -1258,16 +2214,12 @@ std::string startupSetStateJson(const std::string& id, const std::string& source
     return ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"修改服务启动类型失败\"}";
   }
   if (source == "task") {
-    // id 形如 "\TaskName" 或 "\Folder\Sub\TaskName"（含前导反斜杠）。
-    // 优先用任务计划 COM 接口直接改 Enabled，绕开 schtasks 命令行/外部进程的环境问题；
-    // COM 失败再退回 schtasks，双保险。
     std::wstring wTask = utf8ToWide(id);
     if (wTask.empty()) return "{\"ok\":false,\"error\":\"无效的计划任务路径\"}";
 
     std::string comErr = setScheduledTaskEnabledCom(wTask, enabled);
     if (comErr.empty()) return "{\"ok\":true}";
 
-    // 兜底：schtasks 外部进程方式
     std::wstring cmd = L"schtasks /change /tn \"" + wTask + L"\" " + (enabled ? L"/enable" : L"/disable");
     std::string outText;
     DWORD exitCode = 1;
@@ -1279,7 +2231,6 @@ std::string startupSetStateJson(const std::string& id, const std::string& source
           err.find("ACCESS_DENIED") != std::string::npos) {
         err += "（修改系统或其它账户创建的计划任务需以管理员身份运行本程序）";
       }
-      // 把 COM 的真实错误也带给前端，便于定位
       err += "；系统接口返回：" + comErr;
       return "{\"ok\":false,\"error\":\"" + jsonEscape(err) + "\"}";
     }
@@ -1317,8 +2268,10 @@ std::string resolveHostIpJson(const std::string& host) {
   if (ip.empty()) return "{\"ok\":false,\"ip\":\"\"}";
   return "{\"ok\":true,\"ip\":\"" + jsonEscape(ip) + "\"}";
 }
+
 std::string scanLanIpsJson(const std::string& targetsSpec) {
-  std::string t = trimAscii(targetsSpec);
+  // 探测选项（mDNS/SSDP/NetBIOS 开关与窗口）随扫描参数以 '#' 传入，这里统一剥离并写入配置。
+  std::string t = applyScanProbeOptions(targetsSpec);
   if (t.empty() || t == "auto" || t == "subnet") return scanSubnetJson();
   return scanTargetsJson(t);
 }
