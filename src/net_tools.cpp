@@ -35,6 +35,8 @@ struct ScanIpItem {
   int state = 0; // 0=等待探测（灰） 1=在线/Ping 通（绿） 2=无响应/疑似空闲（红）
   std::string hostname;
   std::string mac;
+  std::string deviceName;
+  std::string deviceType;
 };
 
 std::mutex g_scanMutex;
@@ -338,9 +340,10 @@ int pingIpv4Once(const std::string& ip, DWORD timeoutMs = 300) {
 std::string queryMacForIpv4(const std::string& ip) {
   IN_ADDR addr{};
   if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return {};
-  BYTE mac[8]{};
-  ULONG macLen = sizeof(mac);
-  if (SendARP(addr.S_un.S_addr, 0, reinterpret_cast<PULONG>(mac), &macLen) != NO_ERROR || macLen == 0) return {};
+  ULONG macWords[2]{};
+  ULONG macLen = sizeof(macWords);
+  if (SendARP(addr.S_un.S_addr, 0, macWords, &macLen) != NO_ERROR || macLen == 0) return {};
+  const auto* mac = reinterpret_cast<const BYTE*>(macWords);
   char out[18]{};
   std::snprintf(out, sizeof(out), "%02X:%02X:%02X:%02X:%02X:%02X",
                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -353,6 +356,59 @@ std::string queryHostnameForIpv4(const std::string& ip) {
   hostent* host = gethostbyaddr(reinterpret_cast<const char*>(&addr.S_un.S_addr), sizeof(IN_ADDR), AF_INET);
   if (!host || !host->h_name) return {};
   return host->h_name;
+}
+
+bool tcpPortOpen(const std::string& ip, unsigned short port, DWORD timeoutMs = 140) {
+  IN_ADDR addr{};
+  if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return false;
+  SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (sock == INVALID_SOCKET) return false;
+  u_long nonBlocking = 1;
+  ioctlsocket(sock, FIONBIO, &nonBlocking);
+  sockaddr_in target{};
+  target.sin_family = AF_INET;
+  target.sin_port = htons(port);
+  target.sin_addr = addr;
+  int rc = connect(sock, reinterpret_cast<const sockaddr*>(&target), sizeof(target));
+  bool open = false;
+  if (rc == 0) {
+    open = true;
+  } else if (WSAGetLastError() == WSAEWOULDBLOCK || WSAGetLastError() == WSAEINPROGRESS) {
+    fd_set writeSet;
+    FD_ZERO(&writeSet);
+    FD_SET(sock, &writeSet);
+    timeval timeout{};
+    timeout.tv_sec = static_cast<long>(timeoutMs / 1000);
+    timeout.tv_usec = static_cast<long>((timeoutMs % 1000) * 1000);
+    if (select(0, nullptr, &writeSet, nullptr, &timeout) > 0) {
+      int error = 0;
+      int errorLen = sizeof(error);
+      open = getsockopt(sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &errorLen) == 0 && error == 0;
+    }
+  }
+  closesocket(sock);
+  return open;
+}
+
+std::string classifyScanDevice(const std::string& ip, const std::string& gateway, const std::string& hostname) {
+  if (!gateway.empty() && ip == gateway) return "路由器 / 网关";
+  std::string name = hostname;
+  for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  if (name.find("camera") != std::string::npos || name.find("webcam") != std::string::npos ||
+      name.find("ipc") != std::string::npos || name.find("nvr") != std::string::npos ||
+      name.find("dvr") != std::string::npos || name.find("hikvision") != std::string::npos ||
+      name.find("dahua") != std::string::npos || name.find("reolink") != std::string::npos) {
+    return "摄像头 / NVR（名称识别）";
+  }
+  if (name.find("router") != std::string::npos || name.find("gateway") != std::string::npos) return "路由器 / 网关";
+  if (name.find("switch") != std::string::npos) return "交换机";
+  if (name.find("access-point") != std::string::npos || name.find("accesspoint") != std::string::npos) return "无线接入点";
+  if (tcpPortOpen(ip, 554)) return "疑似摄像头 / NVR（RTSP）";
+  if (tcpPortOpen(ip, 8000) || tcpPortOpen(ip, 37777) || tcpPortOpen(ip, 34567)) {
+    return "疑似监控设备（管理端口）";
+  }
+  if (tcpPortOpen(ip, 80) || tcpPortOpen(ip, 443)) return "网络设备（Web 管理）";
+  return "在线设备（类型未知）";
 }
 
 std::vector<AdapterNetInfo> queryAdapters(bool checkGatewayPing = true, bool includeDisconnected = false) {
@@ -469,7 +525,9 @@ std::string buildScanResultJsonLocked() {
     json += (it.state == 1 ? "alive" : (it.state == 2 ? "dead" : "wait"));
     json += "\",\"rtt_ms\":" + std::to_string(it.rttMs) +
             ",\"hostname\":\"" + jsonEscape(it.hostname) + "\"" +
-            ",\"mac\":\"" + jsonEscape(it.mac) + "\"}";
+            ",\"mac\":\"" + jsonEscape(it.mac) + "\"" +
+            ",\"device_name\":\"" + jsonEscape(it.deviceName) + "\"" +
+            ",\"device_type\":\"" + jsonEscape(it.deviceType) + "\"}";
   }
   json += "],\"free_ips\":[";
   for (size_t i = 0; i < g_scanFreeIps.size(); ++i) {
@@ -480,7 +538,7 @@ std::string buildScanResultJsonLocked() {
   return json;
 }
 
-void runScanTargetsWorker(const std::vector<std::string>& targets, const std::string& label) {
+void runScanTargetsWorker(const std::vector<std::string>& targets, const std::string& label, const std::string& gateway) {
   std::vector<ScanIpItem> items(targets.size());
   for (size_t i = 0; i < targets.size(); ++i) items[i].ip = targets[i];
 
@@ -514,16 +572,26 @@ void runScanTargetsWorker(const std::vector<std::string>& targets, const std::st
         } else {
           rtt = pingIpv4Once(targets[i], kPingTimeout); // 极端情况下句柄创建失败的兜底
         }
+        std::string mac = queryMacForIpv4(targets[i]);
+        bool online = rtt >= 0 || !mac.empty();
+        std::string hostname;
+        std::string deviceType;
+        std::string deviceName;
+        if (online) {
+          hostname = queryHostnameForIpv4(targets[i]);
+          deviceType = classifyScanDevice(targets[i], gateway, hostname);
+          deviceName = !hostname.empty() ? hostname : deviceType;
+        }
         DWORD now = GetTickCount();
         {
           std::lock_guard<std::mutex> lk(g_scanMutex);
           items[i].rttMs = rtt;
-          items[i].alive = (rtt >= 0);
-          items[i].state = (rtt >= 0) ? 1 : 2;
-          if (rtt >= 0) {
-            items[i].mac = queryMacForIpv4(targets[i]);
-            items[i].hostname = queryHostnameForIpv4(targets[i]);
-          }
+          items[i].alive = online;
+          items[i].state = online ? 1 : 2;
+          items[i].mac = std::move(mac);
+          items[i].hostname = std::move(hostname);
+          items[i].deviceName = std::move(deviceName);
+          items[i].deviceType = std::move(deviceType);
           int d = g_scanDone.fetch_add(1) + 1;
           if (d % 8 == 0 || d == static_cast<int>(targets.size()) || now - lastPush >= 100) {
             lastPush = now;
@@ -802,10 +870,14 @@ std::string scanSubnetJson() {
   // 只要拿到默认网卡的 IPv4 与网段即可，故传 false 跳过网关可达性检测。
   auto adapters = queryAdapters(false);
   std::string localIp;
+  std::string gatewayIp;
   for (const auto& a : adapters) {
-    if (a.isDefault && !a.ip.empty()) { localIp = a.ip; break; }
+    if (a.isDefault && !a.ip.empty()) { localIp = a.ip; gatewayIp = a.gateway; break; }
   }
-  if (localIp.empty() && !adapters.empty()) localIp = adapters[0].ip;
+  if (localIp.empty() && !adapters.empty()) {
+    localIp = adapters[0].ip;
+    gatewayIp = adapters[0].gateway;
+  }
   if (localIp.empty()) {
     g_scanRunning.store(false);
     return "{\"ok\":false,\"error\":\"未检测到活动 IPv4 网卡\"}";
@@ -838,7 +910,7 @@ std::string scanSubnetJson() {
     return "{\"ok\":false,\"error\":\"未能生成有效的扫描地址范围\"}";
   }
   std::string subnet = hostOrderToIpv4(network) + "/" + std::to_string(prefix);
-  std::thread(runScanTargetsWorker, std::move(targets), subnet).detach();
+  std::thread(runScanTargetsWorker, std::move(targets), subnet, gatewayIp).detach();
   std::lock_guard<std::mutex> lk(g_scanMutex);
   return buildScanResultJsonLocked();
 }
@@ -875,7 +947,11 @@ std::string scanTargetsJson(const std::string& targetsSpec) {
     g_scanRunning.store(false);
     return "{\"ok\":false,\"error\":\"请输入有效的 IPv4 地址或范围\"}";
   }
-  std::thread(runScanTargetsWorker, std::move(targets), "自定义范围").detach();
+  std::string gatewayIp;
+  for (const auto& adapter : queryAdapters(false)) {
+    if (adapter.isDefault) { gatewayIp = adapter.gateway; break; }
+  }
+  std::thread(runScanTargetsWorker, std::move(targets), "自定义范围", gatewayIp).detach();
   std::lock_guard<std::mutex> lk(g_scanMutex);
   return buildScanResultJsonLocked();
 }
