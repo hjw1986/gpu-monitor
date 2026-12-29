@@ -2,15 +2,77 @@
 #include <gdiplus.h>
 #include <shellapi.h>
 #include <urlmon.h>
+#include <wininet.h>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cwchar>
 #include <string>
 #include <thread>
 
-static bool checkEdgeUpdateKey(HKEY root, const wchar_t* subKey) {
+namespace {
+
+static std::wstring getInstallLogPath() {
+    wchar_t tmpDir[MAX_PATH]{};
+    if (GetTempPathW(MAX_PATH, tmpDir) == 0) return L"wv2_install.log";
+    return std::wstring(tmpDir) + L"wv2_install.log";
+}
+
+static void appendInstallLog(const std::wstring& line) {
+    FILE* fp = nullptr;
+    if (_wfopen_s(&fp, getInstallLogPath().c_str(), L"a, ccs=UTF-8") == 0 && fp) {
+        SYSTEMTIME st{};
+        GetLocalTime(&st);
+        std::fwprintf(fp, L"[%04d-%02d-%02d %02d:%02d:%02d] %ls\n",
+                      st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+                      line.c_str());
+        std::fclose(fp);
+    }
+}
+
+static bool fileExistsW(const std::wstring& path) {
+    if (path.empty()) return false;
+    DWORD attr = GetFileAttributesW(path.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+static bool hasValidPeHeader(const std::wstring& path, uint64_t minBytes) {
+    HANDLE hf = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hf == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz{};
+    if (!GetFileSizeEx(hf, &sz) || static_cast<uint64_t>(sz.QuadPart) < minBytes) {
+        CloseHandle(hf);
+        return false;
+    }
+    unsigned char mz[2]{};
+    DWORD read = 0;
+    BOOL ok = ReadFile(hf, mz, 2, &read, nullptr);
+    CloseHandle(hf);
+    return ok && read == 2 && mz[0] == 'M' && mz[1] == 'Z';
+}
+
+static bool checkRuntimeFilesForVersion(const std::wstring& ver) {
+    if (ver.empty() || ver == L"0.0.0.0") return false;
+    const wchar_t* roots[] = {
+        L"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application",
+        L"C:\\Program Files\\Microsoft\\EdgeWebView\\Application",
+    };
+    for (const wchar_t* root : roots) {
+        std::wstring exePath = std::wstring(root) + L"\\" + ver + L"\\msedgewebview2.exe";
+        if (fileExistsW(exePath)) return true;
+    }
+    wchar_t localApp[MAX_PATH]{};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localApp))) {
+        std::wstring userExe = std::wstring(localApp) + L"\\Microsoft\\EdgeWebView\\Application\\" + ver + L"\\msedgewebview2.exe";
+        if (fileExistsW(userExe)) return true;
+    }
+    return false;
+}
+
+static bool checkEdgeUpdateKey(HKEY root, const wchar_t* subKey, REGSAM extraSam = 0) {
     HKEY hKey = nullptr;
-    if (RegOpenKeyExW(root, subKey, 0, KEY_READ, &hKey) != ERROR_SUCCESS) return false;
+    if (RegOpenKeyExW(root, subKey, 0, KEY_READ | extraSam, &hKey) != ERROR_SUCCESS) return false;
     wchar_t buf[128]{};
     DWORD sz = sizeof(buf);
     DWORD type = 0;
@@ -18,15 +80,17 @@ static bool checkEdgeUpdateKey(HKEY root, const wchar_t* subKey) {
     RegCloseKey(hKey);
     if (r != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) return false;
     std::wstring ver(buf);
-    return !ver.empty() && ver != L"0.0.0.0";
+    if (ver.empty() || ver == L"0.0.0.0") return false;
+    return checkRuntimeFilesForVersion(ver);
 }
 
+} // namespace
+
 bool isWebView2Installed() {
-    const wchar_t* kWow64 = L"SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
-    const wchar_t* kNat   = L"SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
-    return checkEdgeUpdateKey(HKEY_LOCAL_MACHINE, kWow64) ||
-           checkEdgeUpdateKey(HKEY_LOCAL_MACHINE, kNat) ||
-           checkEdgeUpdateKey(HKEY_CURRENT_USER,  kNat);
+    const wchar_t* kClient = L"SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    return checkEdgeUpdateKey(HKEY_LOCAL_MACHINE, kClient, KEY_WOW64_32KEY) ||
+           checkEdgeUpdateKey(HKEY_LOCAL_MACHINE, kClient, KEY_WOW64_64KEY) ||
+           checkEdgeUpdateKey(HKEY_CURRENT_USER,  kClient, 0);
 }
 
 static bool isLightTheme() {
@@ -51,11 +115,12 @@ constexpr UINT_PTR TIMER_ANIM  = 1;
 struct InstallDlgState {
     HWND hwnd = nullptr;
     std::atomic<bool> cancelled{false};
+    std::atomic<uint64_t> dlBytes{0};
+    std::atomic<uint64_t> totalBytes{0};
+    std::atomic<LONG> lastProgressTick{0};
     bool ok = false;
     bool light = false;
-    int pct = -1;            // -1 = connecting, 0..100 = downloading, 200 = installing
-    uint64_t dlBytes = 0;
-    uint64_t totalBytes = 0;
+    int pct = -1;
     float radarAngle = 0.0f;
     float marqueePos = 0.0f;
     bool hoverCancel = false;
@@ -82,12 +147,16 @@ public:
     HRESULT STDMETHODCALLTYPE GetPriority(LONG*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE OnLowResource(DWORD) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnProgress(ULONG ulProgress, ULONG ulProgressMax, ULONG, LPCWSTR) override {
-        if (st_->cancelled) return E_ABORT;
-        st_->dlBytes = ulProgress;
-        st_->totalBytes = ulProgressMax;
-        int pct = -1;
-        if (ulProgressMax > 0) pct = (int)((uint64_t)ulProgress * 100 / ulProgressMax);
-        PostMessageW(st_->hwnd, WM_DL_PROGRESS, (WPARAM)pct, 0);
+        if (st_->cancelled.load()) return E_ABORT;
+        st_->dlBytes.store(ulProgress);
+        st_->totalBytes.store(ulProgressMax);
+        LONG now = static_cast<LONG>(GetTickCount());
+        LONG prev = st_->lastProgressTick.load();
+        if (now - prev >= 80 && st_->lastProgressTick.compare_exchange_strong(prev, now)) {
+            int pct = -1;
+            if (ulProgressMax > 0) pct = static_cast<int>((static_cast<uint64_t>(ulProgress) * 100) / ulProgressMax);
+            PostMessageW(st_->hwnd, WM_DL_PROGRESS, static_cast<WPARAM>(pct), 0);
+        }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnStopBinding(HRESULT, LPCWSTR) override { return S_OK; }
@@ -132,22 +201,18 @@ void paintInstallDlg(HWND hwnd, InstallDlgState* st) {
         Gdiplus::Color cIndigo = light ? Gdiplus::Color(255, 79, 70, 229) : Gdiplus::Color(255, 123, 140, 255);
         Gdiplus::Color cTrack = light ? Gdiplus::Color(28, 15, 23, 42) : Gdiplus::Color(28, 255, 255, 255);
 
-        // Background gradient
         Gdiplus::LinearGradientBrush bgBrush(
-            Gdiplus::PointF(0, 0), Gdiplus::PointF((float)W, (float)H), cA, cB);
+            Gdiplus::PointF(0, 0), Gdiplus::PointF(static_cast<float>(W), static_cast<float>(H)), cA, cB);
         g.FillRectangle(&bgBrush, 0, 0, W, H);
 
-        // Top 2px neon bar
         Gdiplus::LinearGradientBrush neonBrush(
-            Gdiplus::PointF(0, 0), Gdiplus::PointF((float)W, 0),
+            Gdiplus::PointF(0, 0), Gdiplus::PointF(static_cast<float>(W), 0),
             Gdiplus::Color(255, 79, 240, 255), Gdiplus::Color(255, 176, 107, 255));
         g.FillRectangle(&neonBrush, 0, 0, W, 2);
 
-        // Outer border
         Gdiplus::Pen borderPen(cLine, 1.0f);
-        g.DrawRectangle(&borderPen, 0.5f, 0.5f, (float)W - 1.0f, (float)H - 1.0f);
+        g.DrawRectangle(&borderPen, 0.5f, 0.5f, static_cast<float>(W) - 1.0f, static_cast<float>(H) - 1.0f);
 
-        // Animated radar icon (left top)
         float rx = 24.0f, ry = 24.0f, rSz = 38.0f;
         float cx = rx + rSz / 2.0f, cy = ry + rSz / 2.0f;
         Gdiplus::SolidBrush dialBrush(light ? Gdiplus::Color(255, 230, 244, 253) : Gdiplus::Color(255, 13, 34, 48));
@@ -159,7 +224,6 @@ void paintInstallDlg(HWND hwnd, InstallDlgState* st) {
         g.DrawLine(&innerRing, cx, ry + 2, cx, ry + rSz - 2);
         g.DrawLine(&innerRing, rx + 2, cy, rx + rSz - 2, cy);
 
-        // Sweep wedge & needle
         Gdiplus::SolidBrush sweepBrush(Gdiplus::Color(65, cCyan.GetR(), cCyan.GetG(), cCyan.GetB()));
         g.FillPie(&sweepBrush, rx + 1, ry + 1, rSz - 2, rSz - 2, st->radarAngle, 42.0f);
         float rad = st->radarAngle * 3.1415926f / 180.0f;
@@ -167,7 +231,6 @@ void paintInstallDlg(HWND hwnd, InstallDlgState* st) {
         Gdiplus::SolidBrush dotBrush(cCyan);
         g.FillEllipse(&dotBrush, cx - 2.3f, cy - 2.3f, 4.6f, 4.6f);
 
-        // Fonts
         Gdiplus::Font titleFont(L"Microsoft YaHei UI", 12.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
         Gdiplus::Font subFont(L"Microsoft YaHei UI", 8.8f, Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
         Gdiplus::Font btnFont(L"Microsoft YaHei UI", 9.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
@@ -178,17 +241,18 @@ void paintInstallDlg(HWND hwnd, InstallDlgState* st) {
 
         g.DrawString(L"GPU 仪表盘", -1, &titleFont, Gdiplus::PointF(76.0f, 21.0f), &txtBrush);
         g.DrawString(L"正在自动部署 Microsoft Edge WebView2 运行时", -1, &subFont, Gdiplus::PointF(76.0f, 46.0f), &mutedBrush);
-
-        // Status + percentage row
         g.DrawString(st->status.c_str(), -1, &subFont, Gdiplus::PointF(24.0f, 80.0f), &txtBrush);
 
+        uint64_t dl = st->dlBytes.load();
+        uint64_t tot = st->totalBytes.load();
         std::wstring rightTxt;
         if (st->pct >= 0 && st->pct <= 100) {
             wchar_t rb[64];
-            if (st->totalBytes > 0) {
-                double mb1 = (double)st->dlBytes / (1024.0 * 1024.0);
-                double mb2 = (double)st->totalBytes / (1024.0 * 1024.0);
-                std::swprintf(rb, 63, L"%.1f / %.1f MB  (%d%%)", mb1, mb2, st->pct);
+            if (tot > 0) {
+                std::swprintf(rb, 63, L"%.1f / %.1f MB  (%d%%)",
+                              static_cast<double>(dl) / (1024.0 * 1024.0),
+                              static_cast<double>(tot) / (1024.0 * 1024.0),
+                              st->pct);
             } else {
                 std::swprintf(rb, 63, L"%d%%", st->pct);
             }
@@ -199,19 +263,19 @@ void paintInstallDlg(HWND hwnd, InstallDlgState* st) {
         if (!rightTxt.empty()) {
             Gdiplus::StringFormat sf;
             sf.SetAlignment(Gdiplus::StringAlignmentFar);
-            g.DrawString(rightTxt.c_str(), -1, &subFont, Gdiplus::RectF(220.0f, 80.0f, (float)W - 244.0f, 20.0f), &sf, &cyanBrush);
+            g.DrawString(rightTxt.c_str(), -1, &subFont,
+                         Gdiplus::RectF(220.0f, 80.0f, static_cast<float>(W) - 244.0f, 20.0f),
+                         &sf, &cyanBrush);
         }
 
-        // Progress bar track
-        Gdiplus::RectF trackRect(24.0f, 106.0f, (float)W - 48.0f, 10.0f);
+        Gdiplus::RectF trackRect(24.0f, 106.0f, static_cast<float>(W) - 48.0f, 10.0f);
         Gdiplus::GraphicsPath trackPath;
         addRoundedRect(trackPath, trackRect, 5.0f);
         Gdiplus::SolidBrush trackBrush(cTrack);
         g.FillPath(&trackBrush, &trackPath);
 
-        // Progress bar fill
         if (st->pct >= 0 && st->pct <= 100) {
-            float fw = trackRect.Width * (float)st->pct / 100.0f;
+            float fw = trackRect.Width * static_cast<float>(st->pct) / 100.0f;
             if (st->pct > 0 && fw < 10.0f) fw = 10.0f;
             if (fw > 0.0f) {
                 Gdiplus::GraphicsPath fillPath;
@@ -221,7 +285,6 @@ void paintInstallDlg(HWND hwnd, InstallDlgState* st) {
                 g.FillPath(&fillBrush, &fillPath);
             }
         } else {
-            // Smooth marquee pill
             float mw = 110.0f;
             float mx = trackRect.X + st->marqueePos * (trackRect.Width - mw);
             Gdiplus::GraphicsPath mPath;
@@ -231,11 +294,10 @@ void paintInstallDlg(HWND hwnd, InstallDlgState* st) {
             g.FillPath(&fillBrush, &mPath);
         }
 
-        // Cancel button
         Gdiplus::RectF btnR(
-            (float)st->cancelRect.left, (float)st->cancelRect.top,
-            (float)(st->cancelRect.right - st->cancelRect.left),
-            (float)(st->cancelRect.bottom - st->cancelRect.top));
+            static_cast<float>(st->cancelRect.left), static_cast<float>(st->cancelRect.top),
+            static_cast<float>(st->cancelRect.right - st->cancelRect.left),
+            static_cast<float>(st->cancelRect.bottom - st->cancelRect.top));
         Gdiplus::GraphicsPath btnPath;
         addRoundedRect(btnPath, btnR, 8.0f);
         Gdiplus::Color btnBg = light
@@ -249,7 +311,8 @@ void paintInstallDlg(HWND hwnd, InstallDlgState* st) {
         Gdiplus::StringFormat btnSf;
         btnSf.SetAlignment(Gdiplus::StringAlignmentCenter);
         btnSf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-        g.DrawString(st->canCancel ? L"取消" : L"请稍候", -1, &btnFont, btnR, &btnSf, st->canCancel ? &txtBrush : &mutedBrush);
+        g.DrawString(st->canCancel ? L"取消" : L"请稍候", -1, &btnFont, btnR, &btnSf,
+                     st->canCancel ? &txtBrush : &mutedBrush);
     }
 
     BitBlt(hdc, 0, 0, W, H, memDC, 0, 0, SRCCOPY);
@@ -280,7 +343,8 @@ LRESULT CALLBACK installDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_MOUSEMOVE:
             if (st) {
-                POINT pt{ (int)(short)LOWORD(lp), (int)(short)HIWORD(lp) };
+                POINT pt{ static_cast<int>(static_cast<short>(LOWORD(lp))),
+                          static_cast<int>(static_cast<short>(HIWORD(lp))) };
                 bool hov = st->canCancel && PtInRect(&st->cancelRect, pt);
                 if (hov != st->hoverCancel) {
                     st->hoverCancel = hov;
@@ -290,9 +354,10 @@ LRESULT CALLBACK installDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_LBUTTONDOWN:
             if (st) {
-                POINT pt{ (int)(short)LOWORD(lp), (int)(short)HIWORD(lp) };
+                POINT pt{ static_cast<int>(static_cast<short>(LOWORD(lp))),
+                          static_cast<int>(static_cast<short>(HIWORD(lp))) };
                 if (st->canCancel && PtInRect(&st->cancelRect, pt)) {
-                    st->cancelled = true;
+                    st->cancelled.store(true);
                     st->canCancel = false;
                     st->status = L"正在取消...";
                     InvalidateRect(hwnd, nullptr, FALSE);
@@ -309,7 +374,7 @@ LRESULT CALLBACK installDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 1;
         case WM_DL_PROGRESS:
             if (st) {
-                int pct = (int)wp;
+                int pct = static_cast<int>(wp);
                 st->pct = pct;
                 if (pct >= 0 && pct <= 100) {
                     st->status = L"正在下载 WebView2 运行时...";
@@ -326,7 +391,7 @@ LRESULT CALLBACK installDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             PostQuitMessage(0);
             return 0;
         case WM_CLOSE:
-            if (st && st->canCancel) st->cancelled = true;
+            if (st && st->canCancel) st->cancelled.store(true);
             return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -341,13 +406,16 @@ bool ensureWebView2Runtime(HINSTANCE hInst) {
     ULONG_PTR gdipToken = 0;
     Gdiplus::GdiplusStartup(&gdipToken, &gsi, nullptr);
 
+    const wchar_t* kCls = L"GpuMonWv2InstallDlg";
     WNDCLASSEXW wc{};
-    wc.cbSize = sizeof(wc);
-    wc.lpfnWndProc = installDlgProc;
-    wc.hInstance = hInst;
-    wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // IDC_ARROW
-    wc.lpszClassName = L"GpuMonWv2InstallDlg";
-    RegisterClassExW(&wc);
+    if (!GetClassInfoExW(hInst, kCls, &wc)) {
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = installDlgProc;
+        wc.hInstance = hInst;
+        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+        wc.lpszClassName = kCls;
+        RegisterClassExW(&wc);
+    }
 
     InstallDlgState st;
     st.light = isLightTheme();
@@ -357,7 +425,7 @@ bool ensureWebView2Runtime(HINSTANCE hInst) {
 
     st.hwnd = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-        wc.lpszClassName, L"GPU 仪表盘 - 安装运行环境",
+        kCls, L"GPU 仪表盘 - 安装运行环境",
         WS_POPUP,
         sx, sy, W, H, nullptr, nullptr, hInst, &st);
     if (!st.hwnd) {
@@ -373,38 +441,67 @@ bool ensureWebView2Runtime(HINSTANCE hInst) {
 
     std::thread worker([&st]() {
 #if defined(_M_ARM64) || defined(__aarch64__)
-        const wchar_t* kInstallerName = L"MicrosoftEdgeWebView2RuntimeInstallerARM64.exe";
-        const wchar_t* kMirrorUrl     = L"http://www.2875008.cn:8087/MicrosoftEdgeWebView2RuntimeInstallerARM64.exe";
+        const wchar_t* kMirrorName = L"MicrosoftEdgeWebView2RuntimeInstallerARM64.exe";
+        const wchar_t* kMirrorUrl  = L"http://www.2875008.cn:8087/MicrosoftEdgeWebView2RuntimeInstallerARM64.exe";
+        const uint64_t kMinMirrorBytes = 20ULL * 1024 * 1024;
 #elif defined(_M_IX86) || defined(__i386__)
-        const wchar_t* kInstallerName = L"MicrosoftEdgeWebView2RuntimeInstallerX86.exe";
-        const wchar_t* kMirrorUrl     = L"http://www.2875008.cn:8087/MicrosoftEdgeWebView2RuntimeInstallerX86.exe";
+        const wchar_t* kMirrorName = L"MicrosoftEdgeWebView2RuntimeInstallerX86.exe";
+        const wchar_t* kMirrorUrl  = L"http://www.2875008.cn:8087/MicrosoftEdgeWebView2RuntimeInstallerX86.exe";
+        const uint64_t kMinMirrorBytes = 20ULL * 1024 * 1024;
 #else
-        const wchar_t* kInstallerName = L"MicrosoftEdgeWebView2RuntimeInstallerX64.exe";
-        const wchar_t* kMirrorUrl     = L"http://www.2875008.cn:8087/MicrosoftEdgeWebView2RuntimeInstallerX64.exe";
+        const wchar_t* kMirrorName = L"MicrosoftEdgeWebView2RuntimeInstallerX64.exe";
+        const wchar_t* kMirrorUrl  = L"http://www.2875008.cn:8087/MicrosoftEdgeWebView2RuntimeInstallerX64.exe";
+        const uint64_t kMinMirrorBytes = 20ULL * 1024 * 1024;
 #endif
         wchar_t tmpDir[MAX_PATH]{};
         GetTempPathW(MAX_PATH, tmpDir);
-        std::wstring installerPath = std::wstring(tmpDir) + kInstallerName;
+        std::wstring baseTmp = tmpDir;
 
-        auto* cb = new DownloadBindStatus(&st);
-        const wchar_t* urls[2] = {
-            kMirrorUrl,
-            L"https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+        struct Candidate {
+            const wchar_t* url;
+            const wchar_t* file;
+            uint64_t minBytes;
+        };
+        Candidate candidates[2] = {
+            { kMirrorUrl, kMirrorName, kMinMirrorBytes },
+            { L"https://go.microsoft.com/fwlink/p/?LinkId=2124703", L"MicrosoftEdgeWebView2Setup.exe", 512ULL * 1024 },
         };
 
-        HRESULT hr = E_FAIL;
-        for (int i = 0; i < 2 && !st.cancelled; ++i) {
-            hr = URLDownloadToFileW(nullptr, urls[i], installerPath.c_str(), 0, cb);
-            if (SUCCEEDED(hr)) break;
-        }
-        cb->Release();
+        std::wstring installerPath;
+        HRESULT lastHr = E_FAIL;
+        bool downloadedOk = false;
 
-        if (st.cancelled) {
+        for (const auto& c : candidates) {
+            if (st.cancelled.load()) break;
+            DeleteUrlCacheEntryW(c.url);
+            installerPath = baseTmp + c.file;
             DeleteFileW(installerPath.c_str());
+
+            st.dlBytes.store(0);
+            st.totalBytes.store(0);
+            auto* cb = new DownloadBindStatus(&st);
+            HRESULT hr = URLDownloadToFileW(nullptr, c.url, installerPath.c_str(), 0, cb);
+            cb->Release();
+            lastHr = hr;
+
+            wchar_t logBuf[512]{};
+            std::swprintf(logBuf, 511, L"download url=%ls hr=0x%08X", c.url, static_cast<unsigned>(hr));
+            appendInstallLog(logBuf);
+
+            if (SUCCEEDED(hr) && hasValidPeHeader(installerPath, c.minBytes)) {
+                downloadedOk = true;
+                break;
+            }
+            DeleteFileW(installerPath.c_str());
+        }
+
+        if (st.cancelled.load()) {
             st.errText = L"已取消下载。";
-        } else if (FAILED(hr)) {
-            DeleteFileW(installerPath.c_str());
-            st.errText = L"下载 WebView2 运行时失败，请检查网络连接。";
+        } else if (!downloadedOk) {
+            wchar_t eb[256]{};
+            std::swprintf(eb, 255, L"下载 WebView2 运行时失败（hr=0x%08X），请检查网络或代理设置。",
+                          static_cast<unsigned>(lastHr));
+            st.errText = eb;
         } else {
             PostMessageW(st.hwnd, WM_DL_PROGRESS, 200, 0);
             SHELLEXECUTEINFOW sei{};
@@ -420,14 +517,27 @@ bool ensureWebView2Runtime(HINSTANCE hInst) {
                 GetExitCodeProcess(sei.hProcess, &code);
                 CloseHandle(sei.hProcess);
                 DeleteFileW(installerPath.c_str());
-                if (code == 0 || isWebView2Installed()) {
+
+                wchar_t logBuf[256]{};
+                std::swprintf(logBuf, 255, L"installer exit=%lu installed=%d",
+                              static_cast<unsigned long>(code), isWebView2Installed() ? 1 : 0);
+                appendInstallLog(logBuf);
+
+                if (code == 0 && isWebView2Installed()) {
                     st.ok = true;
                 } else {
-                    st.errText = L"WebView2 安装程序返回失败，请手动安装。";
+                    wchar_t eb[256]{};
+                    std::swprintf(eb, 255, L"WebView2 安装程序返回失败（退出码 %lu / 0x%08X），请手动安装。",
+                                  static_cast<unsigned long>(code), static_cast<unsigned>(code));
+                    st.errText = eb;
                 }
             } else {
+                DWORD gle = GetLastError();
                 DeleteFileW(installerPath.c_str());
-                st.errText = L"未能启动 WebView2 安装程序（可能取消了权限授权）。";
+                wchar_t eb[256]{};
+                std::swprintf(eb, 255, L"未能启动 WebView2 安装程序（错误码 %lu），可能取消了权限授权或被拦截。",
+                              static_cast<unsigned long>(gle));
+                st.errText = eb;
             }
         }
         PostMessageW(st.hwnd, WM_DL_DONE, 0, 0);
@@ -441,10 +551,11 @@ bool ensureWebView2Runtime(HINSTANCE hInst) {
     if (worker.joinable()) worker.join();
     Gdiplus::GdiplusShutdown(gdipToken);
 
-    if (!st.ok && !st.cancelled && !st.errText.empty()) {
+    if (!st.ok && !st.cancelled.load() && !st.errText.empty()) {
+        std::wstring body = st.errText + L"\n\n日志文件：" + getInstallLogPath() + L"\n是否打开微软官网手动下载页面？";
         int openPage = MessageBoxW(
             nullptr,
-            (st.errText + L"\n\n是否打开微软官网手动下载页面？").c_str(),
+            body.c_str(),
             L"GPU 仪表盘",
             MB_YESNO | MB_ICONWARNING);
         if (openPage == IDYES) {

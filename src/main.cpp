@@ -10,10 +10,12 @@
 #include <shlobj.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 #include <atomic>
 #include <cstdio>
+#include <cwchar>
 #include <fstream>
 #include <cstdlib>
 #include <cstring>
@@ -77,6 +79,22 @@ static constexpr UINT_PTR TIMER_DOCK = 77;
 static constexpr int32_t DOCK_SNAP = 24;
 static constexpr int32_t DOCK_PEEK = 54;
 static constexpr DWORD   DOCK_HIDE_DELAY = 500;
+
+static void logWv2Diag(const wchar_t* tag, HRESULT hr) {
+    wchar_t tmpDir[MAX_PATH]{};
+    std::wstring path = (GetTempPathW(MAX_PATH, tmpDir) > 0)
+        ? (std::wstring(tmpDir) + L"wv2_install.log")
+        : L"wv2_install.log";
+    FILE* fp = nullptr;
+    if (_wfopen_s(&fp, path.c_str(), L"a, ccs=UTF-8") == 0 && fp) {
+        SYSTEMTIME st{};
+        GetLocalTime(&st);
+        std::fwprintf(fp, L"[%04d-%02d-%02d %02d:%02d:%02d] %ls hr=0x%08X\n",
+                      st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+                      tag, static_cast<unsigned>(hr));
+        std::fclose(fp);
+    }
+}
 
 static int sc(int32_t px) {
     UINT dpi = 96;
@@ -553,11 +571,6 @@ static std::string extractRpcArgString(const std::string& args) {
     return {};
 }
 
-// 把 RPC 参数片段解析为字符串数组，并正确还原 JSON 转义。
-// 关键修复：参数片段是原始 JSON 文本，字符串里的反斜杠在 JSON 中被写成 "\\"。
-// 计划任务的 id 形如 "\TaskName"（含前导反斜杠），JSON 里是 "\\TaskName"。
-// 旧代码直接按双引号配对取值、不做反转义，会得到字面双反斜杠 "\\TaskName"，
-// 于是 schtasks /change /tn "\\TaskName" 匹配不到任务，导致“计划任务禁用/启用无效”。
 static std::vector<std::string> parseArgsJsonArray(const std::string& args) {
     std::vector<std::string> out;
     size_t i = 0;
@@ -568,7 +581,7 @@ static std::vector<std::string> parseArgsJsonArray(const std::string& args) {
         }
         if (i >= args.size()) break;
         if (args[i] == '"') {
-            ++i; // 跳过起始引号
+            ++i;
             std::string cur;
             while (i < args.size()) {
                 char c = args[i++];
@@ -580,14 +593,13 @@ static std::vector<std::string> parseArgsJsonArray(const std::string& args) {
                     else if (n == 't') cur += '\t';
                     else cur += n;
                 } else if (c == '"') {
-                    break; // 字符串结束
+                    break;
                 } else {
                     cur += c;
                 }
             }
             out.push_back(cur);
         } else {
-            // 数字 / 布尔等裸值：取到下一个逗号为止并去除首尾空白
             size_t e = args.find(',', i);
             size_t end = (e == std::string::npos) ? args.size() : e;
             std::string tok = args.substr(i, end - i);
@@ -763,7 +775,6 @@ static void handleRpcMessage(const std::string& msg) {
     } else if (fn == "hostsList") {
         resolveRpc(id, hostsListJson());
     } else if (fn == "hostsAdd") {
-        // args: [ip, domain]
         std::vector<std::string> v = parseArgsJsonArray(args);
         resolveRpc(id, v.size()>=2 ? hostsAddJson(v[0],v[1]) : "{\"ok\":false,\"err\":\"参数不足\"}");
     } else if (fn == "hostsRemove") {
@@ -786,8 +797,6 @@ static void handleRpcMessage(const std::string& msg) {
         std::vector<std::string> v = parseArgsJsonArray(args);
         resolveRpc(id, v.size()>=3 ? startupRemoveJson(v[0],v[1],v[2]) : "{\"ok\":false,\"err\":\"参数不足\"}");
     } else if (fn == "startupSetState") {
-        // args: [id, source, scope, enabled]；id 对计划任务是含反斜杠的完整路径，
-        // 必须走带 JSON 反转义的解析，否则 schtasks 找不到任务。
         std::vector<std::string> v = parseArgsJsonArray(args);
         resolveRpc(id, v.size()>=4 ? startupSetStateJson(v[0],v[1],v[2],v[3]=="1"||v[3]=="true") : "{\"ok\":false,\"err\":\"参数不足\"}");
     } else if (fn == "getProcessConnections") {
@@ -1073,21 +1082,35 @@ static std::wstring getAppDataDir() {
     return L".";
 }
 
-static HMODULE loadWebView2Loader() {
-    HMODULE h = LoadLibraryW(L"WebView2Loader.dll");
-    if (h) return h;
+static bool writeFileExact(const std::wstring& path, const std::string& bytes) {
+    HANDLE hf = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
+                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hf == INVALID_HANDLE_VALUE) return false;
+    size_t off = 0;
+    while (off < bytes.size()) {
+        DWORD chunk = static_cast<DWORD>(std::min<size_t>(bytes.size() - off, 1u << 20));
+        DWORD written = 0;
+        if (!WriteFile(hf, bytes.data() + off, chunk, &written, nullptr) || written == 0) {
+            CloseHandle(hf);
+            return false;
+        }
+        off += written;
+    }
+    CloseHandle(hf);
+    return true;
+}
 
+static HMODULE loadWebView2Loader() {
     std::wstring dst = getAppDataDir() + L"\\WebView2Loader.dll";
     std::string dllBytes;
-    if (loadEmbeddedResource(IDR_WV2_LOADER, dllBytes)) {
-        HANDLE hf = CreateFileW(dst.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (hf != INVALID_HANDLE_VALUE) {
-            DWORD written = 0;
-            WriteFile(hf, dllBytes.data(), (DWORD)dllBytes.size(), &written, nullptr);
-            CloseHandle(hf);
+    if (loadEmbeddedResource(IDR_WV2_LOADER, dllBytes) && !dllBytes.empty()) {
+        if (!writeFileExact(dst, dllBytes)) {
+            logWv2Diag(L"loader_overwrite_busy", HRESULT_FROM_WIN32(GetLastError()));
         }
     }
-    return LoadLibraryW(dst.c_str());
+    HMODULE h = LoadLibraryW(dst.c_str());
+    if (h) return h;
+    return LoadLibraryW(L"WebView2Loader.dll");
 }
 
 class WebMsgHandler : public ICoreWebView2WebMessageReceivedEventHandler {
@@ -1117,7 +1140,10 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
     ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (r == 0) delete this; return r; }
     HRESULT STDMETHODCALLTYPE Invoke(HRESULT res, ICoreWebView2Controller* ctrl) override {
-        if (FAILED(res) || !ctrl) return res;
+        if (FAILED(res) || !ctrl) {
+            logWv2Diag(L"CreateController_callback_failed", res);
+            return res;
+        }
         g_controller = ctrl;
         g_controller->AddRef();
 
@@ -1145,7 +1171,6 @@ public:
                 L"});}"
                 L"['pull','toggleExpand','toggleMaximize','toggleVramAlert','setSort','setAdapter','copyText','startDrag','showMenu','minimizeToTray','showMini','toggleAutoMini','startSpeedtest','stopSpeedtest','getSpeedtestState','refreshSpeedtestNodes','testConnectivity','startNetDiag','stopNetDiag','getNetDiagState','flushDnsCache','scanLanFreeIps','cancelLanScan','scanSubnet','scanTargets','networkScanStatus','hostsList','hostsAdd','hostsRemove','networkInfo','setDnsServers','setDnsDhcp','resetHostsDefault','startupList','startupAdd','startupRemove','startupSetState','pingHostOnce','openPingLogLocation','clearPingLogFile','getProcessConnections','killProcess','killProcessTree','openFileLocation','elevateSelf','getAnomalyLog','clearAnomalyLog','toggleAutostart','savePerfCsv','setProcessPriority','quit']"
                 L".forEach(function(fn){window[fn]=function(){return call(fn,Array.prototype.slice.call(arguments));};});"
-                // 前端页面使用 xxxJson 风格的函数名，这里补齐别名
                 L"window.startupListJson=window.startupList;"
                 L"window.startupAddJson=window.startupAdd;"
                 L"window.startupRemoveJson=window.startupRemove;"
@@ -1198,7 +1223,13 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
     ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (r == 0) delete this; return r; }
     HRESULT STDMETHODCALLTYPE Invoke(HRESULT res, ICoreWebView2Environment* env) override {
-        if (FAILED(res) || !env) return res;
+        if (FAILED(res) || !env) {
+            logWv2Diag(L"CreateEnv_callback_failed", res);
+            wchar_t buf[160]{};
+            std::swprintf(buf, 159, L"WebView2 环境创建失败（hr=0x%08X）。", static_cast<unsigned>(res));
+            MessageBoxW(g_hwnd, buf, L"GPU 仪表盘", MB_ICONERROR);
+            return res;
+        }
         env->CreateCoreWebView2Controller(g_hwnd, new ControllerHandler());
         return S_OK;
     }
@@ -1308,7 +1339,15 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int) {
         0, 0, 900, 616,
         nullptr, nullptr, hInst, nullptr);
 
-    if (!g_hwnd) return 1;
+    if (!g_hwnd) {
+        g_running = false;
+        if (sampler.joinable()) sampler.join();
+        delete g_netDiag;
+        delete g_speedTester;
+        delete g_collector;
+        CoUninitialize();
+        return 1;
+    }
 
     MARGINS m{-1, -1, -1, -1};
     DwmExtendFrameIntoClientArea(g_hwnd, &m);
@@ -1334,19 +1373,47 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int) {
 
     HMODULE wv2 = loadWebView2Loader();
     if (!wv2) {
-        MessageBoxW(g_hwnd, L"无法加载 WebView2Loader.dll。", L"GPU 仪表盘", MB_ICONERROR);
+        DWORD gle = GetLastError();
+        logWv2Diag(L"loadWebView2Loader_failed", HRESULT_FROM_WIN32(gle));
+        wchar_t buf[160]{};
+        std::swprintf(buf, 159, L"无法加载 WebView2Loader.dll（错误码 %lu）。", static_cast<unsigned long>(gle));
+        MessageBoxW(g_hwnd, buf, L"GPU 仪表盘", MB_ICONERROR);
+        g_running = false;
+        if (sampler.joinable()) sampler.join();
+        delete g_netDiag;
+        delete g_speedTester;
+        delete g_collector;
+        CoUninitialize();
         return 1;
     }
     typedef HRESULT (STDAPICALLTYPE *fn_CreateEnv)(LPCWSTR, LPCWSTR, void*, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
     auto pCreateEnv = (fn_CreateEnv)GetProcAddress(wv2, "CreateCoreWebView2EnvironmentWithOptions");
     if (!pCreateEnv) {
+        logWv2Diag(L"GetProcAddress_CreateEnv_failed", E_NOINTERFACE);
         MessageBoxW(g_hwnd, L"未找到 CreateCoreWebView2EnvironmentWithOptions。", L"GPU 仪表盘", MB_ICONERROR);
+        g_running = false;
+        if (sampler.joinable()) sampler.join();
+        delete g_netDiag;
+        delete g_speedTester;
+        delete g_collector;
+        CoUninitialize();
         return 1;
     }
     std::wstring dataDir = getAppDataDir() + L"\\ebwebview";
     HRESULT hr = pCreateEnv(nullptr, dataDir.c_str(), nullptr, new EnvHandler());
     if (FAILED(hr)) {
-        MessageBoxW(g_hwnd, L"请确认系统已安装 Microsoft Edge WebView2 运行时。", L"GPU 仪表盘", MB_ICONERROR);
+        logWv2Diag(L"CreateCoreWebView2EnvironmentWithOptions_failed", hr);
+        wchar_t buf[256]{};
+        std::swprintf(buf, 255,
+                      L"无法初始化 Microsoft Edge WebView2 环境（hr=0x%08X）。\n请确认运行时完整或查看 %%TEMP%%\\wv2_install.log。",
+                      static_cast<unsigned>(hr));
+        MessageBoxW(g_hwnd, buf, L"GPU 仪表盘", MB_ICONERROR);
+        g_running = false;
+        if (sampler.joinable()) sampler.join();
+        delete g_netDiag;
+        delete g_speedTester;
+        delete g_collector;
+        CoUninitialize();
         return 1;
     }
 
@@ -1366,3 +1433,4 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int) {
     CoUninitialize();
     return (int)msg.wParam;
 }
+```[cite: 8]
