@@ -1433,4 +1433,3 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int) {
     CoUninitialize();
     return (int)msg.wParam;
 }
-```[cite: 8]
