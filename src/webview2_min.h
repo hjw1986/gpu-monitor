@@ -2,7 +2,12 @@
 #include <windows.h>
 #include <unknwn.h>
 #include <cstdint>
-
+#include "wv2_install.h"
+#include <gdiplus.h>
+#include <shlobj.h>
+#include <shellapi.h>
+#include <urlmon.h>
+#include <wininet.h>
 struct COREWEBVIEW2_COLOR {
     uint8_t A;
     uint8_t R;
