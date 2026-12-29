@@ -474,9 +474,15 @@ bool ensureWebView2Runtime(HINSTANCE hInst) {
         HRESULT lastHr = E_FAIL;
         bool downloadedOk = false;
 
-        for (const auto& c : candidates) {
+for (const auto& c : candidates) {
             if (st.cancelled.load()) break;
-            DeleteUrlCacheEntryW(c.url);
+            if (HMODULE hInet = LoadLibraryW(L"wininet.dll")) {
+                using fn_DelCache = BOOL (WINAPI *)(LPCWSTR);
+                if (auto pDel = reinterpret_cast<fn_DelCache>(GetProcAddress(hInet, "DeleteUrlCacheEntryW"))) {
+                    pDel(c.url);
+                }
+                FreeLibrary(hInet);
+            }
             installerPath = baseTmp + c.file;
             DeleteFileW(installerPath.c_str());
 
