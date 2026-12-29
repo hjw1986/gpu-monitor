@@ -39,9 +39,7 @@ struct ScanIpItem {
   std::string mac;
   std::string deviceName;
   std::string deviceType;
-  std::string vendor;      // 厂商（MAC OUI 对照表命中）
-  std::string nameSource;  // 名称来源：DNS 反查 / mDNS / NetBIOS / SSDP / 主动发现
-  std::string adapter;     // 设备所属本机网卡（多网卡时标注）
+  std::string osType; // 基于协议/名称线索的系统类型推断，不代表远端系统枚举结果
 };
 
 std::mutex g_scanMutex;
@@ -52,10 +50,17 @@ std::atomic<int> g_scanDone{0};
 std::atomic<int> g_scanTotal{0};
 std::string g_scanSubnet;
 std::string g_scanStatus;
-std::string g_scanAdapterName;  // 扫描参数 adapter= 指定的网卡（空 = 默认路由网卡）
-std::string g_scanAdapterUsed;  // 本轮实际使用的扫描网卡名，供状态回显
-struct AdapterSubnet { std::string name; uint32_t network; uint32_t mask; };
-std::vector<AdapterSubnet> g_scanAdapterSubnets;  // 各网卡子网，用于把设备归属到网卡
+std::string g_scanAdapterName;
+std::mutex g_scanAdapterMutex;
+
+std::string getScanAdapterName() {
+  std::lock_guard<std::mutex> lk(g_scanAdapterMutex);
+  return g_scanAdapterName;
+}
+void setScanAdapterNameInternal(const std::string& name) {
+  std::lock_guard<std::mutex> lk(g_scanAdapterMutex);
+  g_scanAdapterName = name;
+}
 std::vector<ScanIpItem> g_scanItems;
 std::vector<std::string> g_scanFreeIps;
 
@@ -327,21 +332,20 @@ struct AdapterNetInfo {
   bool dhcp = false;
   bool isDefault = false;
   std::vector<std::string> dns;
-  std::string mac;
-  std::string netType = "other";  // wired / wireless / other
-  long long speedMbps = 0;        // 链路协商速率（0=未知，虚拟网卡常见）
-  bool adminUp = true;            // 管理状态：是否启用（区别于是否已连接）
 };
 
-int pingIpv4WithHandle(HANDLE hIcmp, const std::string& ip, DWORD timeoutMs = 300) {
+int pingIpv4WithHandle(HANDLE hIcmp, const std::string& ip, DWORD timeoutMs = 300, const std::string& sourceIp = std::string()) {
   if (hIcmp == INVALID_HANDLE_VALUE) return -1;
   IN_ADDR addr{};
   if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return -1;
   char sendData[16] = "gpumon";
   DWORD replySize = sizeof(ICMP_ECHO_REPLY) + sizeof(sendData) + 16;
   std::vector<unsigned char> replyBuf(replySize, 0);
-  DWORD ret = IcmpSendEcho(hIcmp, addr.s_addr, sendData, sizeof(sendData), nullptr,
-                           replyBuf.data(), replySize, timeoutMs);
+  IPAddr sourceAddr = 0;
+  IN_ADDR src{};
+  if (!sourceIp.empty() && InetPtonA(AF_INET, sourceIp.c_str(), &src) == 1) sourceAddr = src.s_addr;
+  DWORD ret = IcmpSendEcho2Ex(hIcmp, nullptr, nullptr, nullptr, sourceAddr, addr.s_addr, sendData, sizeof(sendData), nullptr,
+                             replyBuf.data(), replySize, timeoutMs);
   int rtt = -1;
   if (ret > 0) {
     auto* echo = reinterpret_cast<PICMP_ECHO_REPLY>(replyBuf.data());
@@ -350,20 +354,23 @@ int pingIpv4WithHandle(HANDLE hIcmp, const std::string& ip, DWORD timeoutMs = 30
   return rtt;
 }
 
-int pingIpv4Once(const std::string& ip, DWORD timeoutMs = 300) {
+int pingIpv4Once(const std::string& ip, DWORD timeoutMs = 300, const std::string& sourceIp = std::string()) {
   HANDLE hIcmp = IcmpCreateFile();
   if (hIcmp == INVALID_HANDLE_VALUE) return -1;
-  int rtt = pingIpv4WithHandle(hIcmp, ip, timeoutMs);
+  int rtt = pingIpv4WithHandle(hIcmp, ip, timeoutMs, sourceIp);
   IcmpCloseHandle(hIcmp);
   return rtt;
 }
 
-std::string queryMacForIpv4(const std::string& ip) {
+std::string queryMacForIpv4(const std::string& ip, const std::string& sourceIp = std::string()) {
   IN_ADDR addr{};
   if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return {};
   ULONG macWords[2]{};
   ULONG macLen = sizeof(macWords);
-  if (SendARP(addr.S_un.S_addr, 0, macWords, &macLen) != NO_ERROR || macLen == 0) return {};
+  ULONG source = 0;
+  IN_ADDR src{};
+  if (!sourceIp.empty() && InetPtonA(AF_INET, sourceIp.c_str(), &src) == 1) source = src.S_un.S_addr;
+  if (SendARP(addr.S_un.S_addr, source, macWords, &macLen) != NO_ERROR || macLen == 0) return {};
   const auto* mac = reinterpret_cast<const BYTE*>(macWords);
   char out[18]{};
   std::snprintf(out, sizeof(out), "%02X:%02X:%02X:%02X:%02X:%02X",
@@ -384,13 +391,20 @@ std::string queryHostnameForIpv4(const std::string& ip) {
   return host;
 }
 
-bool tcpPortOpen(const std::string& ip, unsigned short port, DWORD timeoutMs = 140) {
+bool tcpPortOpen(const std::string& ip, unsigned short port, DWORD timeoutMs = 140, const std::string& sourceIp = std::string()) {
   IN_ADDR addr{};
   if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return false;
   SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (sock == INVALID_SOCKET) return false;
   u_long nonBlocking = 1;
   ioctlsocket(sock, FIONBIO, &nonBlocking);
+  if (!sourceIp.empty()) {
+    IN_ADDR src{};
+    if (InetPtonA(AF_INET, sourceIp.c_str(), &src) == 1) {
+      sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr = src; local.sin_port = 0;
+      if (bind(sock, reinterpret_cast<const sockaddr*>(&local), sizeof(local)) != 0) { closesocket(sock); return false; }
+    }
+  }
   sockaddr_in target{};
   target.sin_family = AF_INET;
   target.sin_port = htons(port);
@@ -718,7 +732,7 @@ std::string queryMdnsHostnameForIpv4(const std::string& ip, DWORD timeoutMs = 22
 }
 
 // 组播 mDNS 服务发现：向 224.0.0.251:5353 发常见服务类型的 PTR 查询，收集各设备响应。
-std::map<std::string, LanProbeInfo> mdnsDiscoverAll(DWORD windowMs = 1200) {
+std::map<std::string, LanProbeInfo> mdnsDiscoverAll(DWORD windowMs = 1200, const std::string& localIp = std::string()) {
   static const char* kServices[] = {
       "_services._dns-sd._udp.local", "_http._tcp.local",          "_ipp._tcp.local",
       "_printer._tcp.local",          "_pdl-datastream._tcp.local", "_scanner._tcp.local",
@@ -730,12 +744,17 @@ std::map<std::string, LanProbeInfo> mdnsDiscoverAll(DWORD windowMs = 1200) {
   uint16_t qclass = 0x0001;                // IN，多播响应
   SOCKET s = createUdpSocket(5353, true);  // 绑标准端口，才能收到多播响应
   if (s != INVALID_SOCKET) {
-    joinMulticastGroup(s, "224.0.0.251");
+    joinMulticastGroup(s, "224.0.0.251", localIp);
   } else {
     s = createUdpSocket(0, false);         // 5353 被占用：退化为临时端口 + 请求单播响应
     qclass = 0x8001;
   }
   if (s == INVALID_SOCKET) return result;
+  if (!localIp.empty()) {
+    IN_ADDR iface{};
+    if (InetPtonA(AF_INET, localIp.c_str(), &iface) == 1)
+      setsockopt(s, IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char*>(&iface), sizeof(iface));
+  }
 
   sockaddr_in dst{};
   dst.sin_family = AF_INET;
@@ -854,10 +873,15 @@ std::string extractXmlTag(const std::string& xml, const char* tag) {
 }
 
 // 组播 SSDP M-SEARCH，收集 UPnP 设备响应（SERVER / USN / 设备描述 XML）。
-std::map<std::string, LanProbeInfo> ssdpDiscoverAll(DWORD windowMs = 1500) {
+std::map<std::string, LanProbeInfo> ssdpDiscoverAll(DWORD windowMs = 1500, const std::string& localIp = std::string()) {
   std::map<std::string, LanProbeInfo> result;
   SOCKET s = createUdpSocket(0, true);
   if (s == INVALID_SOCKET) return result;
+  if (!localIp.empty()) {
+    IN_ADDR iface{};
+    if (InetPtonA(AF_INET, localIp.c_str(), &iface) == 1)
+      setsockopt(s, IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char*>(&iface), sizeof(iface));
+  }
 
   static const char* kSearch =
       "M-SEARCH * HTTP/1.1\r\n"
@@ -1062,410 +1086,37 @@ bool isRandomizedMac(const std::string& mac) {
   return false;
 }
 
-// OUI 前缀 → {厂商名, 类型倾向} 对照表。厂商数据来自 nmap-mac-prefixes（IEEE 注册表镜像），
-// 叠加原内置条目；类型倾向为空表示只报厂商名、不据此判类型。摄像头/打印机/IoT 模组厂商指向性强。
-struct OuiInfo { const char* oui; const char* vendor; const char* type; };
-const OuiInfo kOuiTable[] = {
-    {"00000C", "思科", "交换机"},
-    {"000048", "爱普生", "打印机"},
-    {"000074", "理光", "打印机"},
-    {"000142", "思科", "交换机"},
-    {"000143", "思科", "交换机"},
-    {"000163", "思科", "交换机"},
-    {"000164", "思科", "交换机"},
-    {"000196", "思科", "交换机"},
-    {"000197", "思科", "交换机"},
-    {"0001C7", "思科", "交换机"},
-    {"0001C9", "思科", "交换机"},
-    {"0001E6", "惠普", ""},
-    {"0001E7", "惠普", ""},
-    {"000216", "思科", "交换机"},
-    {"000217", "思科", "交换机"},
-    {"00023D", "思科", "交换机"},
-    {"00024A", "思科", "交换机"},
-    {"00024B", "思科", "交换机"},
-    {"00027D", "思科", "交换机"},
-    {"00027E", "思科", "交换机"},
-    {"0002A5", "惠普", ""},
-    {"0004EA", "惠普", ""},
-    {"000802", "惠普", ""},
-    {"000883", "惠普", ""},
-    {"0008C7", "惠普", ""},
-    {"00095B", "网件", "AP/Wi-Fi"},
-    {"000A57", "惠普", ""},
-    {"000AC2", "烽火", "路由器"},
-    {"000AEB", "TP-LINK", "AP/Wi-Fi"},
-    {"000B86", "惠普", ""},
-    {"000BCD", "惠普", ""},
-    {"000C6E", "华硕", "AP/Wi-Fi"},
-    {"000D9D", "惠普", ""},
-    {"000E7F", "惠普", ""},
-    {"000EA6", "华硕", "AP/Wi-Fi"},
-    {"000FB5", "网件", "AP/Wi-Fi"},
-    {"000FE2", "新华三H3C", "交换机"},
-    {"000FE5", "水星", "AP/Wi-Fi"},
-    {"00112F", "华硕", "AP/Wi-Fi"},
-    {"0011D8", "华硕", "AP/Wi-Fi"},
-    {"001346", "D-Link", "AP/Wi-Fi"},
-    {"0013D4", "华硕", "AP/Wi-Fi"},
-    {"00146C", "网件", "AP/Wi-Fi"},
-    {"001478", "TP-LINK", "AP/Wi-Fi"},
-    {"0014F2", "思科", "交换机"},
-    {"0015E9", "D-Link", "AP/Wi-Fi"},
-    {"0015F2", "华硕", "AP/Wi-Fi"},
-    {"001731", "华硕", "AP/Wi-Fi"},
-    {"00184D", "网件", "AP/Wi-Fi"},
-    {"0018F3", "华硕", "AP/Wi-Fi"},
-    {"0019E0", "TP-LINK", "AP/Wi-Fi"},
-    {"001A2A", "海康威视", "摄像头"},
-    {"001A92", "华硕", "AP/Wi-Fi"},
-    {"001A95", "海信", "智能设备"},
-    {"001B2F", "网件", "AP/Wi-Fi"},
-    {"001BFC", "华硕", "AP/Wi-Fi"},
-    {"001D0F", "TP-LINK", "AP/Wi-Fi"},
-    {"001D60", "华硕", "AP/Wi-Fi"},
-    {"001E0E", "爱普生", "打印机"},
-    {"001E2A", "网件", "AP/Wi-Fi"},
-    {"001E8C", "华硕", "AP/Wi-Fi"},
-    {"001EC1", "思科", "交换机"},
-    {"001F33", "网件", "AP/Wi-Fi"},
-    {"001FC6", "华硕", "AP/Wi-Fi"},
-    {"00209F", "水星", "AP/Wi-Fi"},
-    {"002127", "TP-LINK", "AP/Wi-Fi"},
-    {"002215", "华硕", "AP/Wi-Fi"},
-    {"00223F", "网件", "AP/Wi-Fi"},
-    {"002354", "华硕", "AP/Wi-Fi"},
-    {"002389", "新华三H3C", "交换机"},
-    {"0023AB", "思科", "交换机"},
-    {"0023CD", "TP-LINK", "AP/Wi-Fi"},
-    {"00248C", "华硕", "AP/Wi-Fi"},
-    {"0024B2", "网件", "AP/Wi-Fi"},
-    {"002586", "TP-LINK", "AP/Wi-Fi"},
-    {"00260D", "水星", "AP/Wi-Fi"},
-    {"0026AB", "爱普生", "打印机"},
-    {"0026F2", "网件", "AP/Wi-Fi"},
-    {"002719", "TP-LINK", "AP/Wi-Fi"},
-    {"00271C", "水星", "AP/Wi-Fi"},
-    {"002FD9", "烽火", "路由器"},
-    {"003192", "TP-LINK", "AP/Wi-Fi"},
-    {"00408C", "安讯士AXIS", "摄像头"},
-    {"004B12", "乐鑫Espressif", "智能设备"},
-    {"004BF3", "水星", "AP/Wi-Fi"},
-    {"00500F", "思科", "交换机"},
-    {"005CC2", "水星", "AP/Wi-Fi"},
-    {"005F67", "TP-LINK", "AP/Wi-Fi"},
-    {"006762", "烽火", "路由器"},
-    {"007007", "乐鑫Espressif", "智能设备"},
-    {"007147", "亚马逊", "智能设备"},
-    {"008092", "兄弟", "打印机"},
-    {"0080B6", "水星", "AP/Wi-Fi"},
-    {"008621", "亚马逊", "智能设备"},
-    {"00878D", "理光", "打印机"},
-    {"008EF2", "网件", "AP/Wi-Fi"},
-    {"00904F", "理光", "打印机"},
-    {"009EC8", "小米", "手机"},
-    {"00B00C", "腾达", "AP/Wi-Fi"},
-    {"00BB3A", "亚马逊", "智能设备"},
-    {"00BC99", "海康威视", "摄像头"},
-    {"00BE9E", "烽火", "路由器"},
-    {"00C30A", "小米", "手机"},
-    {"00CAE0", "OPPO", "手机"},
-    {"00E04C", "瑞昱", "电脑/服务器"},
-    {"00E0FC", "华为", "交换机"},
-    {"00EC0A", "小米", "手机"},
-    {"00F361", "亚马逊", "智能设备"},
-    {"00FC8B", "亚马逊", "智能设备"},
-    {"040312", "海康威视", "摄像头"},
-    {"040F66", "TP-LINK", "AP/Wi-Fi"},
-    {"04106B", "小米", "手机"},
-    {"0422E7", "烽火", "路由器"},
-    {"042405", "OPPO", "手机"},
-    {"044BA5", "水星", "AP/Wi-Fi"},
-    {"046761", "小米", "手机"},
-    {"047A0B", "小米", "手机"},
-    {"048308", "乐鑫Espressif", "智能设备"},
-    {"049226", "华硕", "AP/Wi-Fi"},
-    {"0495E6", "腾达", "AP/Wi-Fi"},
-    {"04A151", "网件", "AP/Wi-Fi"},
-    {"04A2F3", "烽火", "路由器"},
-    {"04AE47", "小米", "手机"},
-    {"04B167", "小米", "手机"},
-    {"04B247", "乐鑫Espressif", "智能设备"},
-    {"04C1B9", "烽火", "路由器"},
-    {"04C807", "小米", "手机"},
-    {"04C845", "TP-LINK", "AP/Wi-Fi"},
-    {"04CF8C", "小米", "手机"},
-    {"04D13A", "小米", "手机"},
-    {"04DBD9", "OPPO", "手机"},
-    {"04E598", "小米", "手机"},
-    {"04ECBB", "烽火", "路由器"},
-    {"04EECD", "海康威视", "摄像头"},
-    {"04F938", "明科", "交换机"},
-    {"04F9F8", "TP-LINK", "AP/Wi-Fi"},
-    {"08028E", "网件", "AP/Wi-Fi"},
-    {"081075", "腾达", "AP/Wi-Fi"},
-    {"0812A5", "亚马逊", "智能设备"},
-    {"081C6E", "小米", "手机"},
-    {"081F71", "TP-LINK", "AP/Wi-Fi"},
-    {"082525", "小米", "手机"},
-    {"0830CE", "烽火", "路由器"},
-    {"0836C9", "网件", "AP/Wi-Fi"},
-    {"083A8D", "乐鑫Espressif", "智能设备"},
-    {"083AF2", "乐鑫Espressif", "智能设备"},
-    {"083BC1", "海康威视", "摄像头"},
-    {"0840F3", "腾达", "AP/Wi-Fi"},
-    {"0846C7", "烽火", "路由器"},
-    {"084ACF", "OPPO", "手机"},
-    {"085411", "海康威视", "摄像头"},
-    {"085700", "TP-LINK", "AP/Wi-Fi"},
-    {"0857FB", "亚马逊", "智能设备"},
-    {"085DDD", "水星", "AP/Wi-Fi"},
-    {"08674E", "海信", "智能设备"},
-    {"086AE5", "亚马逊", "智能设备"},
-    {"087458", "烽火", "路由器"},
-    {"087C39", "亚马逊", "智能设备"},
-    {"08849D", "亚马逊", "智能设备"},
-    {"089115", "亚马逊", "智能设备"},
-    {"0891A3", "亚马逊", "智能设备"},
-    {"089272", "乐鑫Espressif", "智能设备"},
-    {"08A189", "海康威视", "摄像头"},
-    {"08A6BC", "亚马逊", "智能设备"},
-    {"08A6F7", "乐鑫Espressif", "智能设备"},
-    {"08B339", "小米", "手机"},
-    {"08B61F", "乐鑫Espressif", "智能设备"},
-    {"08BA5F", "海信", "智能设备"},
-    {"08BD43", "网件", "AP/Wi-Fi"},
-    {"08C224", "亚马逊", "智能设备"},
-    {"08CC81", "海康威视", "摄像头"},
-    {"08D0B7", "海信", "智能设备"},
-    {"08D1F9", "乐鑫Espressif", "智能设备"},
-    {"08DD03", "OPPO", "手机"},
-    {"08EDED", "大华", "摄像头"},
-    {"08F9E0", "乐鑫Espressif", "智能设备"},
-    {"0C07DF", "小米", "手机"},
-    {"0C1DAF", "小米", "手机"},
-    {"0C2A86", "烽火", "路由器"},
-    {"0C35FE", "烽火", "路由器"},
-    {"0C43F9", "亚马逊", "智能设备"},
-    {"0C47C9", "亚马逊", "智能设备"},
-    {"0C4B54", "TP-LINK", "AP/Wi-Fi"},
-    {"0C4EA0", "乐鑫Espressif", "智能设备"},
-    {"0C6ABC", "烽火", "路由器"},
-    {"0C722C", "TP-LINK", "AP/Wi-Fi"},
-    {"0C7474", "烽火", "路由器"},
-    {"0C75D2", "海康威视", "摄像头"},
-    {"0C8063", "TP-LINK", "AP/Wi-Fi"},
-    {"0C8268", "TP-LINK", "AP/Wi-Fi"},
-    {"0C8447", "烽火", "路由器"},
-    {"0C8509", "腾达", "AP/Wi-Fi"},
-    {"0C8B95", "乐鑫Espressif", "智能设备"},
-    {"0C938F", "OPPO", "手机"},
-    {"0C96CD", "水星", "AP/Wi-Fi"},
-    {"0C9838", "小米", "手机"},
-    {"0CB815", "乐鑫Espressif", "智能设备"},
-    {"0CBD75", "OPPO", "手机"},
-    {"0CC6FD", "小米", "手机"},
-    {"0CDA41", "新华三H3C", "交换机"},
-    {"0CDC7E", "乐鑫Espressif", "智能设备"},
-    {"0CDC91", "亚马逊", "智能设备"},
-    {"0CEDC8", "小米", "手机"},
-    {"0CEE99", "亚马逊", "智能设备"},
-    {"0CEF15", "TP-LINK", "AP/Wi-Fi"},
-    {"0CF346", "小米", "手机"},
-    {"10003B", "乐鑫Espressif", "智能设备"},
-    {"10061C", "乐鑫Espressif", "智能设备"},
-    {"1009F9", "亚马逊", "智能设备"},
-    {"100C6B", "网件", "AP/Wi-Fi"},
-    {"1012FB", "海康威视", "摄像头"},
-    {"1016B1", "OPPO", "手机"},
-    {"1020BA", "乐鑫Espressif", "智能设备"},
-    {"1027F5", "TP-LINK", "AP/Wi-Fi"},
-    {"102AB3", "小米", "手机"},
-    {"10394E", "海信", "智能设备"},
-    {"103F44", "小米", "手机"},
-    {"1051DB", "乐鑫Espressif", "智能设备"},
-    {"10521C", "乐鑫Espressif", "智能设备"},
-    {"105A95", "TP-LINK", "AP/Wi-Fi"},
-    {"10634B", "水星", "AP/Wi-Fi"},
-    {"1091A8", "乐鑫Espressif", "智能设备"},
-    {"109693", "亚马逊", "智能设备"},
-    {"1097BD", "乐鑫Espressif", "智能设备"},
-    {"10AE60", "亚马逊", "智能设备"},
-    {"10B41D", "乐鑫Espressif", "智能设备"},
-    {"10BDA3", "乐鑫Espressif", "智能设备"},
-    {"10BF67", "亚马逊", "智能设备"},
-    {"10CE02", "亚马逊", "智能设备"},
-    {"10FEED", "TP-LINK", "AP/Wi-Fi"},
-    {"140808", "乐鑫Espressif", "智能设备"},
-    {"140AC5", "亚马逊", "智能设备"},
-    {"142B2F", "乐鑫Espressif", "智能设备"},
-    {"142E43", "海信", "智能设备"},
-    {"14335C", "乐鑫Espressif", "智能设备"},
-    {"1449D4", "小米", "手机"},
-    {"146393", "乐鑫Espressif", "智能设备"},
-    {"147590", "TP-LINK", "AP/Wi-Fi"},
-    {"14A78B", "大华", "摄像头"},
-    {"14C19F", "乐鑫Espressif", "智能设备"},
-    {"18300C", "海信", "智能设备"},
-    {"1868CB", "海康威视", "摄像头"},
-    {"188025", "海康威视", "摄像头"},
-    {"188B0E", "乐鑫Espressif", "智能设备"},
-    {"18C23C", "Aqara绿米", "智能设备"},
-    {"1C60DE", "水星", "AP/Wi-Fi"},
-    {"1C6932", "海信", "智能设备"},
-    {"1C7B23", "海信", "智能设备"},
-    {"20BEB4", "海信", "智能设备"},
-    {"240F9B", "海康威视", "摄像头"},
-    {"2428FD", "海康威视", "摄像头"},
-    {"2432AE", "海康威视", "摄像头"},
-    {"244845", "海康威视", "摄像头"},
-    {"24526A", "大华", "摄像头"},
-    {"24698E", "水星", "AP/Wi-Fi"},
-    {"24B105", "海康威视", "摄像头"},
-    {"24E271", "海信", "智能设备"},
-    {"284EE9", "水星", "AP/Wi-Fi"},
-    {"2857BE", "海康威视", "摄像头"},
-    {"28C68F", "华硕", "AP/Wi-Fi"},
-    {"2CA59C", "海康威视", "摄像头"},
-    {"2CA7EF", "一加", "手机"},
-    {"2CFEE2", "海信", "智能设备"},
-    {"30055C", "兄弟", "打印机"},
-    {"30BB7D", "一加", "手机"},
-    {"30DDAA", "大华", "摄像头"},
-    {"340962", "海康威视", "摄像头"},
-    {"381A52", "爱普生", "打印机"},
-    {"3822D6", "新华三H3C", "交换机"},
-    {"386B1C", "水星", "AP/Wi-Fi"},
-    {"3891D5", "新华三H3C", "交换机"},
-    {"3897D6", "新华三H3C", "交换机"},
-    {"389D92", "爱普生", "打印机"},
-    {"38AF29", "大华", "摄像头"},
-    {"38C497", "海康威视", "摄像头"},
-    {"3C1BF8", "海康威视", "摄像头"},
-    {"3C8C40", "新华三H3C", "交换机"},
-    {"3CDFC9", "大华", "摄像头"},
-    {"3CE36B", "大华", "摄像头"},
-    {"3CE5A6", "新华三H3C", "交换机"},
-    {"3CEF8C", "大华", "摄像头"},
-    {"407AA4", "大华", "摄像头"},
-    {"40ACBF", "海康威视", "摄像头"},
-    {"4419B6", "海康威视", "摄像头"},
-    {"4447CC", "海康威视", "摄像头"},
-    {"44A56E", "华硕", "AP/Wi-Fi"},
-    {"44A642", "海康威视", "摄像头"},
-    {"44D244", "爱普生", "打印机"},
-    {"44F971", "水星", "AP/Wi-Fi"},
-    {"4801C5", "一加", "手机"},
-    {"487412", "一加", "手机"},
-    {"48785B", "海康威视", "摄像头"},
-    {"487ADA", "新华三H3C", "交换机"},
-    {"488AD2", "水星", "AP/Wi-Fi"},
-    {"48EA63", "宇视", "摄像头"},
-    {"4C11BF", "大华", "摄像头"},
-    {"4C1F86", "海康威视", "摄像头"},
-    {"4C4FEE", "一加", "手机"},
-    {"4C62DF", "海康威视", "摄像头"},
-    {"4C7766", "水星", "AP/Wi-Fi"},
-    {"4C99E8", "大华", "摄像头"},
-    {"4CB7E0", "水星", "AP/Wi-Fi"},
-    {"4CBD8F", "海康威视", "摄像头"},
-    {"500FF5", "腾达", "AP/Wi-Fi"},
-    {"502B73", "腾达", "AP/Wi-Fi"},
-    {"503AA0", "水星", "AP/Wi-Fi"},
-    {"50579C", "爱普生", "打印机"},
-    {"50C7BF", "TP-LINK", "AP/Wi-Fi"},
-    {"50DA00", "新华三H3C", "交换机"},
-    {"54C415", "海康威视", "摄像头"},
-    {"54EF44", "Aqara绿米", "智能设备"},
-    {"5805D9", "爱普生", "打印机"},
-    {"5866BA", "新华三H3C", "交换机"},
-    {"586AB1", "新华三H3C", "交换机"},
-    {"58D9D5", "腾达", "AP/Wi-Fi"},
-    {"5C17CF", "一加", "手机"},
-    {"5CDD70", "新华三H3C", "交换机"},
-    {"5CF51A", "大华", "摄像头"},
-    {"600B03", "新华三H3C", "交换机"},
-    {"6032B1", "TP-LINK", "AP/Wi-Fi"},
-    {"60DA83", "新华三H3C", "交换机"},
-    {"64A2F9", "一加", "手机"},
-    {"64C6D2", "爱普生", "打印机"},
-    {"64EB8C", "爱普生", "打印机"},
-    {"64FD29", "大华", "摄像头"},
-    {"6855D4", "爱普生", "打印机"},
-    {"6C1C71", "大华", "摄像头"},
-    {"6C6016", "一加", "手机"},
-    {"6CF17E", "宇视", "摄像头"},
-    {"703D15", "新华三H3C", "交换机"},
-    {"74C929", "大华", "摄像头"},
-    {"78EDBC", "一加", "手机"},
-    {"7C7F64", "海康威视", "摄像头"},
-    {"7CF0E5", "一加", "手机"},
-    {"807B7E", "大华", "摄像头"},
-    {"809FE4", "腾达", "AP/Wi-Fi"},
-    {"88263F", "宇视", "摄像头"},
-    {"8C0528", "腾达", "AP/Wi-Fi"},
-    {"8C44BB", "腾达", "AP/Wi-Fi"},
-    {"8C64A2", "一加", "手机"},
-    {"8CE9B4", "大华", "摄像头"},
-    {"9002A9", "大华", "摄像头"},
-    {"908D7E", "网件", "AP/Wi-Fi"},
-    {"94652D", "一加", "手机"},
-    {"946A7C", "一加", "手机"},
-    {"9809CF", "一加", "手机"},
-    {"984827", "TP-LINK", "AP/Wi-Fi"},
-    {"98F9CC", "大华", "摄像头"},
-    {"9C1416", "大华", "摄像头"},
-    {"9C1463", "大华", "摄像头"},
-    {"9CAED3", "爱普生", "打印机"},
-    {"A091A2", "一加", "手机"},
-    {"A0BD1D", "大华", "摄像头"},
-    {"A0F3C1", "TP-LINK", "AP/Wi-Fi"},
-    {"A4D73C", "爱普生", "打印机"},
-    {"A4EE57", "爱普生", "打印机"},
-    {"A8CA87", "大华", "摄像头"},
-    {"AC1826", "爱普生", "打印机"},
-    {"AC2205", "华硕", "AP/Wi-Fi"},
-    {"AC5FEA", "一加", "手机"},
-    {"ACCC8E", "安讯士AXIS", "摄像头"},
-    {"B0DFC1", "腾达", "AP/Wi-Fi"},
-    {"B0E892", "爱普生", "打印机"},
-    {"B40F3B", "腾达", "AP/Wi-Fi"},
-    {"B44C3B", "大华", "摄像头"},
-    {"B83A08", "腾达", "AP/Wi-Fi"},
-    {"BC325F", "大华", "摄像头"},
-    {"C0395A", "大华", "摄像头"},
-    {"C06118", "TP-LINK", "AP/Wi-Fi"},
-    {"C0A0BB", "海康威视", "摄像头"},
-    {"C42F90", "海康威视", "摄像头"},
-    {"C47905", "宇视", "摄像头"},
-    {"C4AAC4", "大华", "摄像头"},
-    {"C83A35", "腾达", "AP/Wi-Fi"},
-    {"C86000", "华硕", "AP/Wi-Fi"},
-    {"CC2D21", "腾达", "AP/Wi-Fi"},
-    {"D0176A", "华硕", "AP/Wi-Fi"},
-    {"D4808B", "爱普生", "打印机"},
-    {"D83214", "腾达", "AP/Wi-Fi"},
-    {"DC83BF", "爱普生", "打印机"},
-    {"DCCD2F", "爱普生", "打印机"},
-    {"E0508B", "大华", "摄像头"},
-    {"E0BB9E", "爱普生", "打印机"},
-    {"E477D4", "乔安", "摄像头"},
-    {"E865D4", "腾达", "AP/Wi-Fi"},
-    {"EC086B", "TP-LINK", "AP/Wi-Fi"},
-    {"EC71DB", "Reolink", "摄像头"},
-    {"F4EC38", "TP-LINK", "AP/Wi-Fi"},
-    {"F4F26D", "TP-LINK", "AP/Wi-Fi"},
-    {"F82551", "爱普生", "打印机"},
-    {"F8D027", "爱普生", "打印机"},
-    {"FC7516", "网件", "AP/Wi-Fi"},
-};
-
-// 返回 {厂商名, 类型倾向}；未命中返回空对。
-std::pair<std::string, std::string> lookupOui(const std::string& oui) {
+// 按设备厂商 OUI 强分类：仅收录指向性明确的厂商前缀，返回八类之一，不命中返回空串。
+// 摄像头 / 打印机厂商指向性最强；网络厂商（家用路由/AP、交换机）单独成组。
+std::string classifyByVendorOui(const std::string& oui) {
   if (oui.empty()) return {};
-  for (const auto& e : kOuiTable) {
-    if (oui == e.oui) return {e.vendor, e.type};
-  }
+  static const char* kCameraOui[] = {
+      // 海康威视 Hikvision
+      "001A2A", "2857BE", "38C497", "54C415", "C0A0BB", "C42F90", "7C7F64",
+      // 大华 Dahua / 乐成
+      "3CDFC9", "4C11BF", "807B7E", "9C1416", "E0508B",
+      // 锐明 / Reolink / 安讯士 AXIS
+      "EC71DB", "00408C", "ACCC8E"};
+  static const char* kPrinterOui[] = {
+      // 理光 Ricoh / 佳能 Canon / 爱普生 Epson / 兄弟 Brother
+      "00904F", "00878D", "001E0E", "000074", "008092", "30055C"};
+  static const char* kSwitchOui[] = {
+      // Cisco（交换机/数通）
+      "001EC1", "0014F2", "00500F", "0023AB",
+      // H3C / 华为数通常见段
+      "5866BA", "00E0FC", "04F938"};
+  static const char* kApRouterOui[] = {
+      // TP-Link / Mercury 水星
+      "50C7BF", "6032B1", "C06118", "EC086B", "F4F26D", "F4EC38", "984827", "A0F3C1",
+      // Tenda 腾达
+      "C83A35", "00B00C", "081075",
+      // D-Link / Netgear / ASUS 华硕（家用路由/AP）
+      "001346", "0015E9", "908D7E", "FC7516", "001F33", "28C68F", "44A56E",
+      "049226", "000C6E", "AC2205", "C86000", "D0176A"};
+  for (const char* p : kCameraOui) if (oui == p) return "摄像头";
+  for (const char* p : kPrinterOui) if (oui == p) return "打印机";
+  for (const char* p : kSwitchOui) if (oui == p) return "交换机";
+  for (const char* p : kApRouterOui) if (oui == p) return "AP/Wi-Fi";
   return {};
 }
 
@@ -1482,14 +1133,12 @@ int ipv4LastOctet(const std::string& ip) {
   return (v >= 0 && v <= 255) ? v : -1;
 }
 
-// 设备类型归类：输出「路由器 / 交换机 / AP/Wi-Fi / 摄像头 / 手机 / 打印机 / 电脑/服务器 / 智能设备 / 未知」九类。
-// 判定顺序：网关 IP → 高置信主动发现证据 → 名称关键字（含 IoT/电视）→ 摄像头/打印机厂商 OUI →
-//           专用端口 → 网络设备厂商 OUI → 智能设备厂商 OUI → 电脑端口/OUI → 手机品牌 OUI → 首末地址兜底 → 未知。
-// outVendor 回填 OUI 命中的厂商名，供前端展示。
+// 设备类型归类：统一输出「路由器 / 交换机 / AP/Wi-Fi / 摄像头 / 手机 / 打印机 / 电脑/服务器 / 未知」八类。
+// 判定顺序：网关 IP → 主动发现（SSDP/mDNS 服务）→ 名称关键字（DNS/mDNS/NetBIOS/SSDP 汇总）→
+//           摄像头/打印机厂商 OUI → 专用端口 → 网络设备 OUI → 电脑/服务器通用端口 → 首末地址兜底 → 未知。
 std::string classifyScanDevice(const std::string& ip, const std::string& gateway,
                                const std::string& hostname, const std::string& mac,
-                               const LanProbeInfo* probe = nullptr, std::string* outVendor = nullptr) {
-  if (outVendor) outVendor->clear();
+                               const LanProbeInfo* probe = nullptr, const std::string& sourceIp = std::string()) {
   // —— 0) 网关地址：最可靠的路由器判据 ——
   if (!gateway.empty() && ip == gateway) return "路由器";
 
@@ -1517,9 +1166,6 @@ std::string classifyScanDevice(const std::string& ip, const std::string& gateway
   if (name.find("internetgatewaydevice") != std::string::npos) return "路由器";  // UPnP 网关设备
   if (svc.find("_airport") != std::string::npos || svc.find("_sleep-proxy") != std::string::npos)
     return "路由器";                                                             // Apple 基站/睡眠代理
-  if (svc.find("_airplay") != std::string::npos || svc.find("_raop") != std::string::npos ||
-      svc.find("_googlecast") != std::string::npos || name.find("mediarenderer") != std::string::npos)
-    return "智能设备";                                                           // 投屏/音箱/电视盒子（原误判路由器）
   if (svc.find("_ipp") != std::string::npos || svc.find("_printer") != std::string::npos ||
       svc.find("_pdl-datastream") != std::string::npos || svc.find("_scanner") != std::string::npos)
     return "打印机";                                                             // IPP / LPD / 扫描
@@ -1545,14 +1191,6 @@ std::string classifyScanDevice(const std::string& ip, const std::string& gateway
                         "lexmark", "xerox", "ricoh", "kyocera", "hp-", "hpprinter",
                         "mfc-", "laserjet", "打印"}))
     return "打印机";
-  if (nameHasAny(name, {"sonos", "chromecast", "googlehome", "google home", "echo-", "alexa",
-                        "homekit", "tuya", "smartlife", "aqara", "lumi", "yeelight", "roborock",
-                        "dreame", "espressif", "zigbee", "smart-plug", "smartplug", "mi tv",
-                        "miot", "电视", "音响", "音箱", "插座", "扫地机", "摄像头盒子"}))
-    return "智能设备";
-  if (nameHasAny(name, {"bravia", "webos", "tizen", "viera", "vidda", "smarttv", "smart-tv",
-                        "smart tv", "androidtv", "android-tv", "fire tv", "ktv", "ledtv"}))
-    return "智能设备";
   if (nameHasAny(name, {"iphone", "ipad", "ipod", "android", "smartphone", "phone-",
                         "-phone", "xiaomi", "redmi", "poco", "huawei", "honor", "oppo",
                         "vivo", "realme", "oneplus", "meizu", "galaxy", "pixel-",
@@ -1566,36 +1204,27 @@ std::string classifyScanDevice(const std::string& ip, const std::string& gateway
 
   // —— 2) 指向性最强的摄像头 / 打印机厂商 OUI（优先于通用电脑端口，避免 NVR 开 445 被误判） ——
   const std::string oui = macOui(mac);
-  const std::pair<std::string, std::string> ouiHit = lookupOui(oui);
-  if (outVendor && !ouiHit.first.empty()) *outVendor = ouiHit.first;
-  const std::string vendorType = ouiHit.second;
+  std::string vendorType = classifyByVendorOui(oui);
   if (vendorType == "摄像头" || vendorType == "打印机") return vendorType;
 
   // —— 3) 主机名/OUI 不足时，按最通用的专用服务端口推断（控制探测数量，避免拖慢扫描） ——
-  if (tcpPortOpen(ip, 554) || tcpPortOpen(ip, 37777))
+  if (tcpPortOpen(ip, 554, 140, sourceIp) || tcpPortOpen(ip, 37777, 140, sourceIp))
     return "摄像头";                                                             // RTSP / 海康大华私有
-  if (tcpPortOpen(ip, 8000) || tcpPortOpen(ip, 34567))
+  if (tcpPortOpen(ip, 8000, 140, sourceIp) || tcpPortOpen(ip, 34567, 140, sourceIp))
     return "摄像头";                                                             // 常见监控/Onvif 管理端口
-  if (tcpPortOpen(ip, 9100) || tcpPortOpen(ip, 631) || tcpPortOpen(ip, 515))
-    return "打印机";                                                             // RAW / IPP / LPD
+  if (tcpPortOpen(ip, 9100, 140, sourceIp) || tcpPortOpen(ip, 631, 140, sourceIp))
+    return "打印机";                                                             // RAW / IPP
 
   // —— 3.1) 移动设备特征端口（手机/平板）：iPhone lockdownd 62078、Android ADB 5555 ——
-  if (tcpPortOpen(ip, 62078) || tcpPortOpen(ip, 5555))
+  if (tcpPortOpen(ip, 62078, 140, sourceIp) || tcpPortOpen(ip, 5555, 140, sourceIp))
     return "手机";
 
-  // —— 4) 网络设备厂商 OUI：非网关的家用路由/AP、数通交换机（手机/电脑/IoT 品牌延后判定） ——
-  if (vendorType == "交换机" || vendorType == "路由器" || vendorType == "AP/Wi-Fi") return vendorType;
+  // —— 4) 网络设备厂商 OUI：非网关的家用路由/AP、数通交换机 ——
+  if (!vendorType.empty()) return vendorType;
 
-  // —— 4.5) IoT 模组厂商（乐鑫 / 涂鸦 / Aqara / Sonos / Roku 等）→ 智能设备 ——
-  if (vendorType == "智能设备") return vendorType;
-
-  // —— 5) 电脑/服务器通用端口 + 网卡芯片厂商 OUI ——
-  if (tcpPortOpen(ip, 445) || tcpPortOpen(ip, 3389) || tcpPortOpen(ip, 22))
+  // —— 5) 电脑/服务器通用端口 ——
+  if (tcpPortOpen(ip, 445, 140, sourceIp) || tcpPortOpen(ip, 3389, 140, sourceIp) || tcpPortOpen(ip, 22, 140, sourceIp))
     return "电脑/服务器";                                                        // SMB / RDP / SSH
-  if (vendorType == "电脑/服务器") return vendorType;
-
-  // —— 5.5) 手机品牌 OUI（名称与端口均无证据时的次级判据） ——
-  if (vendorType == "手机") return vendorType;
 
   // —— 6) 网段首/末典型地址兜底为路由器 ——
   // 修正：不再要求系统网关为空；.1/.254 是家用路由器最强先验，即使取不到网关也应命中，
@@ -1607,6 +1236,29 @@ std::string classifyScanDevice(const std::string& ip, const std::string& gateway
 
   // —— 7) 随机/私有 MAC（多为手机、平板、IoT 的隐私地址）无主机名与端口时无法可靠区分，仍归未知 ——
   (void)isRandomizedMac;
+  return "未知";
+}
+
+// 根据可观察到的协议和名称线索推断系统。局域网扫描无法像远端代理那样可靠读取操作系统，
+// 因此返回“疑似/线索”而非伪装成确定检测结果。
+std::string classifyOsHint(const std::string& hostname, const LanProbeInfo* probe) {
+  std::string n = toLowerAscii(hostname);
+  std::string services;
+  std::string server;
+  if (probe) {
+    n += " " + toLowerAscii(probe->mdnsName) + " " + toLowerAscii(probe->netbiosName);
+    for (const auto& x : probe->mdnsServices) services += " " + toLowerAscii(x);
+    server = toLowerAscii(probe->ssdpServer);
+  }
+  if (services.find("_adb") != std::string::npos ||
+      nameHasAny(n, {"android", "redmi", "xiaomi", "huawei", "honor", "oppo", "vivo", "oneplus", "pixel", "galaxy"}))
+    return "Android（较强线索）";
+  if ((probe && !probe->netbiosName.empty()) || nameHasAny(n, {"windows", "win10", "win11", "desktop", "workstation"}))
+    return "Windows（疑似）";
+  if (nameHasAny(n, {"ubuntu", "debian", "centos", "fedora", "raspberry", "linux", "openwrt", "alpine"}) ||
+      (server.find("linux") != std::string::npos && server.find("android") == std::string::npos))
+    return "Linux（疑似）";
+  if (server.find("android") != std::string::npos) return "Android（协议线索）";
   return "未知";
 }
 
@@ -1633,16 +1285,6 @@ std::vector<AdapterNetInfo> queryAdapters(bool checkGatewayPing = true, bool inc
     info.luidName = cur->FriendlyName ? cur->FriendlyName : L"";
     info.name = wideToUtf8(info.luidName);
     info.dhcp = (cur->Flags & IP_ADAPTER_DHCP_ENABLED) != 0;
-    if (cur->PhysicalAddressLength == 6) {
-      char macBuf[18]{};
-      std::snprintf(macBuf, sizeof(macBuf), "%02X:%02X:%02X:%02X:%02X:%02X",
-                    cur->PhysicalAddress[0], cur->PhysicalAddress[1], cur->PhysicalAddress[2],
-                    cur->PhysicalAddress[3], cur->PhysicalAddress[4], cur->PhysicalAddress[5]);
-      info.mac = macBuf;
-    }
-    info.netType = (cur->IfType == 71) ? "wireless" : (cur->IfType == 6 ? "wired" : "other");
-    ULONGLONG sp = cur->ReceiveLinkSpeed > 0 ? cur->ReceiveLinkSpeed : cur->TransmitLinkSpeed;
-    if (sp > 0 && sp != (ULONGLONG)-1) info.speedMbps = static_cast<long long>(sp / 1000000ULL);
 
     for (auto* ua = cur->FirstUnicastAddress; ua != nullptr; ua = ua->Next) {
       if (ua->Address.lpSockaddr && ua->Address.lpSockaddr->sa_family == AF_INET) {
@@ -1697,53 +1339,6 @@ std::vector<AdapterNetInfo> queryAdapters(bool checkGatewayPing = true, bool inc
   return out;
 }
 
-// 记录本机所有活动网卡的 IPv4 子网，用于把扫描到的设备归属到具体网卡。
-void fillAdapterSubnets() {
-  g_scanAdapterSubnets.clear();
-  for (const auto& a : queryAdapters(false)) {
-    if (a.ip.empty()) continue;
-    uint32_t prefix = (a.prefix < 0 || a.prefix > 32) ? 24u : static_cast<uint32_t>(a.prefix);
-    uint32_t mask = prefix >= 32 ? 0xFFFFFFFFu : (prefix == 0 ? 0u : (0xFFFFFFFFu << (32 - prefix)));
-    uint32_t net = ipv4ToHostOrder(a.ip) & mask;
-    if (net) g_scanAdapterSubnets.push_back({a.name, net, mask});
-  }
-}
-
-// 解析 netsh interface show interface，得到“接口名 → 是否启用”。解析失败返回空表。
-std::map<std::string, bool> queryAdapterAdminStates() {
-  std::map<std::string, bool> out;
-  std::string text;
-  if (!runCmdCaptureUtf8(L"netsh interface show interface", &text, 8000)) return out;
-  for (const auto& raw : splitLines(text)) {
-    std::string line = trimAscii(raw);
-    if (line.empty()) continue;
-    std::vector<std::string> cols;
-    size_t i = 0;
-    while (i < line.size()) {
-      while (i < line.size() && std::isspace(static_cast<unsigned char>(line[i]))) ++i;
-      size_t start = i;
-      while (i < line.size()) {
-        if (std::isspace(static_cast<unsigned char>(line[i]))) {
-          size_t s2 = i;
-          while (s2 < line.size() && std::isspace(static_cast<unsigned char>(line[s2]))) ++s2;
-          if (s2 - i >= 2) break;  // 连续 2 个以上空白视为列分隔
-          i = s2;
-        } else ++i;
-      }
-      size_t end = i;
-      while (end > start && std::isspace(static_cast<unsigned char>(line[end - 1]))) --end;
-      if (end > start) cols.push_back(line.substr(start, end - start));
-    }
-    if (cols.size() < 4) continue;
-    std::string st = toLowerAscii(cols[0]);
-    bool disabled = st.find("disabled") != std::string::npos || cols[0].find("禁用") != std::string::npos;
-    bool enabled = st.find("enabled") != std::string::npos || cols[0].find("启用") != std::string::npos;
-    if (!disabled && !enabled) continue;  // 表头或不认识的状态行
-    out[trimAscii(cols.back())] = !disabled;
-  }
-  return out;
-}
-
 std::string resolveHostnameIpv4(const std::string& host) {
   addrinfo hints{};
   hints.ai_family = AF_INET;
@@ -1768,7 +1363,7 @@ std::string buildScanResultJsonLocked() {
   json += ",\"done\":" + std::to_string(done);
   json += ",\"progress\":" + std::to_string(pct);
   json += ",\"subnet\":\"" + jsonEscape(g_scanSubnet) + "\"";
-  json += ",\"scan_adapter\":\"" + jsonEscape(g_scanAdapterUsed) + "\"";
+  json += ",\"adapter\":\"" + jsonEscape(getScanAdapterName()) + "\"";
   json += ",\"status\":\"" + jsonEscape(g_scanStatus) + "\"";
   // 主动发现（mDNS / SSDP / NetBIOS）配置与阶段回显，供前端开关与状态提示使用。
   int winUsed = g_probeWindowUsed.load();
@@ -1793,9 +1388,7 @@ std::string buildScanResultJsonLocked() {
             ",\"mac\":\"" + jsonEscape(it.mac) + "\"" +
             ",\"device_name\":\"" + jsonEscape(it.deviceName) + "\"" +
             ",\"device_type\":\"" + jsonEscape(it.deviceType) + "\"" +
-            ",\"vendor\":\"" + jsonEscape(it.vendor) + "\"" +
-            ",\"name_source\":\"" + jsonEscape(it.nameSource) + "\"" +
-            ",\"adapter\":\"" + jsonEscape(it.adapter) + "\"}";
+            ",\"os_type\":\"" + jsonEscape(it.osType) + "\"}";
   }
   json += "],\"free_ips\":[";
   for (size_t i = 0; i < g_scanFreeIps.size(); ++i) {
@@ -1837,8 +1430,8 @@ std::string applyScanProbeOptions(const std::string& spec) {
         g_probeMdns.store(on);
       } else if (lk == "nb" || lk == "netbios") {
         g_probeNetbios.store(on);
-      } else if (lk == "adapter" || lk == "nic") {
-        g_scanAdapterName = val;
+      } else if (lk == "adapter" || lk == "nic" || lk == "interface") {
+        setScanAdapterNameInternal((toLowerAscii(trimAscii(val)) == "auto" || toLowerAscii(trimAscii(val)) == "default") ? std::string() : trimAscii(val));
       } else if (lk == "win" || lk == "window" || lk == "windowms" || lk == "ms") {
         long v = std::strtol(val.c_str(), nullptr, 10);
         if (v < 0) v = 0;
@@ -1852,15 +1445,9 @@ std::string applyScanProbeOptions(const std::string& spec) {
   return target;
 }
 
-void runScanTargetsWorker(const std::vector<std::string>& targets, const std::string& label, const std::string& gateway) {
+void runScanTargetsWorker(const std::vector<std::string>& targets, const std::string& label, const std::string& gateway, const std::string& localIp) {
   std::vector<ScanIpItem> initItems(targets.size());
-  for (size_t i = 0; i < targets.size(); ++i) {
-    initItems[i].ip = targets[i];
-    uint32_t v = ipv4ToHostOrder(targets[i]);
-    for (const auto& sn : g_scanAdapterSubnets) {
-      if (v && sn.mask && (v & sn.mask) == sn.network) { initItems[i].adapter = sn.name; break; }
-    }
-  }
+  for (size_t i = 0; i < targets.size(); ++i) initItems[i].ip = targets[i];
 
   g_scanTotal.store(static_cast<int>(targets.size()));
   g_scanDone.store(0);
@@ -1902,8 +1489,8 @@ void runScanTargetsWorker(const std::vector<std::string>& targets, const std::st
     }
     std::thread tSsdp;
     std::thread tMdns;
-    if (doSsdp) tSsdp = std::thread([&ssdpMap, winMs]() { ssdpMap = ssdpDiscoverAll(static_cast<DWORD>(winMs)); });
-    if (doMdns) tMdns = std::thread([&mdnsMap, winMs]() { mdnsMap = mdnsDiscoverAll(static_cast<DWORD>(winMs)); });
+    if (doSsdp) tSsdp = std::thread([&ssdpMap, winMs]() { ssdpMap = ssdpDiscoverAll(static_cast<DWORD>(winMs), localIp); });
+    if (doMdns) tMdns = std::thread([&mdnsMap, winMs]() { mdnsMap = mdnsDiscoverAll(static_cast<DWORD>(winMs), localIp); });
     if (tSsdp.joinable()) tSsdp.join();
     if (tMdns.joinable()) tMdns.join();
     std::map<std::string, bool> found;
@@ -1938,19 +1525,18 @@ void runScanTargetsWorker(const std::vector<std::string>& targets, const std::st
         size_t i = nextIdx.fetch_add(1);
         if (i >= targets.size()) break;
         const std::string& targetIp = targets[i];
-        std::string mac = queryMacForIpv4(targetIp);
+        std::string mac = queryMacForIpv4(targetIp, localIp);
         bool isGateway = (!gateway.empty() && targetIp == gateway);
         int rtt = (hIcmp != INVALID_HANDLE_VALUE)
-                      ? pingIpv4WithHandle(hIcmp, targetIp, kPingTimeout)
-                      : pingIpv4Once(targetIp, kPingTimeout);
+                      ? pingIpv4WithHandle(hIcmp, targetIp, kPingTimeout, localIp)
+                      : pingIpv4Once(targetIp, kPingTimeout, localIp);
         // 网关（路由器）常对局域网 ICMP/ARP 扫描静默或限速，这里以系统网关地址为准强制判活，
         // 避免把真实默认网关误标成空闲 IP。
         bool online = rtt >= 0 || !mac.empty() || isGateway;
         std::string hostname;
         std::string deviceType;
         std::string deviceName;
-        std::string vendor;
-        std::string nameSource;
+        std::string osType;
         if (online) {
           // 合并该 IP 的主动发现结果（组播阶段已有 + 本次单播探测）
           LanProbeInfo probe;
@@ -1963,27 +1549,20 @@ void runScanTargetsWorker(const std::vector<std::string>& targets, const std::st
           if (doNb) netbiosQuery(targetIp, probe);
           // 主机名：标准 DNS 反查 → mDNS 反查 → NetBIOS 名，逐级兜底
           hostname = queryHostnameForIpv4(targetIp);
-          if (!hostname.empty()) nameSource = "DNS 反查";
           if (hostname.empty()) {
             std::string mdnsHost;
             if (doMdns) mdnsHost = queryMdnsHostnameForIpv4(targetIp);
             if (!mdnsHost.empty()) {
               hostname = mdnsHost;
-              nameSource = "mDNS 查询";
               if (probe.mdnsName.empty()) probe.mdnsName = mdnsHost;
             } else if (!probe.netbiosName.empty()) {
               hostname = probe.netbiosName;
-              nameSource = "NetBIOS 查询";
             }
           }
           // MAC：ARP 取不到时用 NetBIOS 返回的网卡地址补充
           if (mac.empty() && !probe.netbiosMac.empty()) mac = probe.netbiosMac;
-          // SSDP/组播阶段拿到的设备自报名称作为最后兜底
-          if (hostname.empty()) {
-            if (!probe.ssdpFriendlyName.empty()) { hostname = probe.ssdpFriendlyName; nameSource = "SSDP 设备上报"; }
-            else if (!probe.mdnsName.empty()) { hostname = probe.mdnsName; nameSource = "mDNS 服务公告"; }
-          }
-          deviceType = classifyScanDevice(targetIp, gateway, hostname, mac, &probe, &vendor);
+          deviceType = classifyScanDevice(targetIp, gateway, hostname, mac, &probe, localIp);
+          osType = classifyOsHint(hostname, &probe);
           if (isGateway && deviceType == "未知") deviceType = "路由器";
           deviceName = !hostname.empty() ? hostname : deviceType;
         }
@@ -1999,8 +1578,7 @@ void runScanTargetsWorker(const std::vector<std::string>& targets, const std::st
             slot.hostname = std::move(hostname);
             slot.deviceName = std::move(deviceName);
             slot.deviceType = std::move(deviceType);
-            slot.vendor = std::move(vendor);
-            slot.nameSource = std::move(nameSource);
+            slot.osType = std::move(osType);
           }
           int d = g_scanDone.fetch_add(1) + 1;
           if (d % 8 == 0 || d == static_cast<int>(targets.size()) || now - lastPush >= 100) {
@@ -2276,54 +1854,39 @@ std::string flushDnsJson() {
   return "{\"ok\":true,\"message\":\"已刷新本机 DNS 解析缓存\"}";
 }
 
-std::string scanSubnetJson() {
+std::string scanSubnetJson(const std::string& selectedAdapter = std::string()) {
   if (g_scanRunning.exchange(true)) {
     std::lock_guard<std::mutex> lk(g_scanMutex);
     return buildScanResultJsonLocked();
   }
   g_scanCancel.store(false);
-  fillAdapterSubnets();
-  g_scanAdapterUsed.clear();
   auto adapters = queryAdapters(false);
   std::string localIp;
   std::string gatewayIp;
-  const std::string wantAdapter = trimAscii(g_scanAdapterName);
-  if (!wantAdapter.empty()) {
-    // 前端指定了扫描来源网卡（扫描参数 adapter=名称）：按该网卡的 IPv4/前缀/网关组网段
-    const std::string wantLow = toLowerAscii(wantAdapter);
+  const AdapterNetInfo* chosen = nullptr;
+  if (!selectedAdapter.empty()) {
     for (const auto& a : adapters) {
-      const std::string nLow = toLowerAscii(a.name);
-      if (nLow == wantLow || nLow.find(wantLow) != std::string::npos || wantLow.find(nLow) != std::string::npos) {
-        localIp = a.ip;
-        gatewayIp = a.gateway;
-        g_scanAdapterUsed = a.name;
-        break;
-      }
+      if (_stricmp(a.name.c_str(), selectedAdapter.c_str()) == 0) { chosen = &a; break; }
     }
-    if (localIp.empty()) {
-      g_scanRunning.store(false);
-      g_scanAdapterName.clear();
-      return "{\"ok\":false,\"error\":\"未找到可用网卡 " + jsonEscape(wantAdapter) + "（可能已禁用或暂无 IPv4 地址）\"}";
-    }
-  } else {
+    if (!chosen) { g_scanRunning.store(false); return "{\"ok\":false,\"error\":\"所选网卡不存在或未连接，请刷新网卡列表\"}"; }
+  }
+  if (chosen && !chosen->ip.empty()) { localIp = chosen->ip; gatewayIp = chosen->gateway; }
+  if (localIp.empty()) {
     for (const auto& a : adapters) {
-      if (a.isDefault && !a.ip.empty()) { localIp = a.ip; gatewayIp = a.gateway; g_scanAdapterUsed = a.name; break; }
-    }
-    if (localIp.empty() && !adapters.empty()) {
-      localIp = adapters[0].ip;
-      gatewayIp = adapters[0].gateway;
-      g_scanAdapterUsed = adapters[0].name;
+      if (a.isDefault && !a.ip.empty()) { chosen = &a; localIp = a.ip; gatewayIp = a.gateway; break; }
     }
   }
+  if (localIp.empty() && !adapters.empty()) { chosen = &adapters[0]; localIp = adapters[0].ip; gatewayIp = adapters[0].gateway; }
   if (localIp.empty()) {
     g_scanRunning.store(false);
-    g_scanAdapterUsed.clear();
     return "{\"ok\":false,\"error\":\"未检测到活动 IPv4 网卡\"}";
   }
   uint32_t hostIp = ipv4ToHostOrder(localIp);
-  int prefix = -1;
-  for (const auto& a : adapters) {
-    if (a.ip == localIp) { prefix = a.prefix; break; }
+  int prefix = chosen ? chosen->prefix : -1;
+  if (prefix < 0) {
+    for (const auto& a : adapters) {
+      if (a.isDefault && a.ip == localIp) { prefix = a.prefix; break; }
+    }
   }
   if (prefix < 0) prefix = 24;
   if (prefix < 16) {
@@ -2353,7 +1916,8 @@ std::string scanSubnetJson() {
   if (gatewayIp.empty() && prefix < 31) {
     gatewayIp = hostOrderToIpv4(network + 1);
   }
-  std::thread(runScanTargetsWorker, std::move(targets), subnet, gatewayIp).detach();
+  if (chosen) setScanAdapterNameInternal(chosen->name);
+  std::thread(runScanTargetsWorker, std::move(targets), subnet, gatewayIp, localIp).detach();
   std::lock_guard<std::mutex> lk(g_scanMutex);
   return buildScanResultJsonLocked();
 }
@@ -2366,8 +1930,6 @@ std::string scanTargetsJson(const std::string& targetsSpec) {
   g_scanCancel.store(false);
   // 若参数中携带探测选项（形如 ...#probe=1;mdns=0;win=800），先剥离并写入全局配置。
   const std::string scanSpec = applyScanProbeOptions(targetsSpec);
-  g_scanAdapterUsed.clear();
-  fillAdapterSubnets();
   std::vector<std::string> targets;
   size_t pos = 0;
   while (pos < scanSpec.size()) {
@@ -2395,8 +1957,23 @@ std::string scanTargetsJson(const std::string& targetsSpec) {
     return "{\"ok\":false,\"error\":\"请输入有效的 IPv4 地址或范围\"}";
   }
   std::string gatewayIp;
-  for (const auto& adapter : queryAdapters(false)) {
-    if (adapter.isDefault) { gatewayIp = adapter.gateway; break; }
+  std::string localIp;
+  auto scanAdapters = queryAdapters(false);
+  std::string selectedAdapter = getScanAdapterName();
+  bool adapterMatched = selectedAdapter.empty();
+  for (const auto& adapter : scanAdapters) {
+    if (!selectedAdapter.empty() && _stricmp(adapter.name.c_str(), selectedAdapter.c_str()) == 0) {
+      gatewayIp = adapter.gateway; localIp = adapter.ip; adapterMatched = true; break;
+    }
+    if (selectedAdapter.empty() && adapter.isDefault) { gatewayIp = adapter.gateway; localIp = adapter.ip; selectedAdapter = adapter.name; setScanAdapterNameInternal(adapter.name); }
+  }
+  if (localIp.empty() && !scanAdapters.empty()) {
+    gatewayIp = scanAdapters.front().gateway; localIp = scanAdapters.front().ip;
+    if (selectedAdapter.empty()) { selectedAdapter = scanAdapters.front().name; setScanAdapterNameInternal(selectedAdapter); }
+  }
+  if (!adapterMatched) {
+    g_scanRunning.store(false);
+    return "{\"ok\":false,\"error\":\"所选网卡不存在或未连接，请刷新网卡列表\"}";
   }
   // 修正：自定义范围扫描此前不补网关兜底，一旦默认网卡取不到网关（多网卡/虚拟网卡/无默认网关），
   // 真实路由器既不会命中“网关==IP”判据，也会因 ICMP/ARP 静默被误判成“空闲 IP”，从而从列表消失。
@@ -2425,7 +2002,7 @@ std::string scanTargetsJson(const std::string& targetsSpec) {
     }
   }
 
-  std::thread(runScanTargetsWorker, std::move(targets), "自定义范围", gatewayIp).detach();
+  std::thread(runScanTargetsWorker, std::move(targets), "自定义范围", gatewayIp, localIp).detach();
   std::lock_guard<std::mutex> lk(g_scanMutex);
   return buildScanResultJsonLocked();
 }
@@ -2549,10 +2126,27 @@ std::string resetHostsDefaultJson() {
   return "{\"ok\":true,\"message\":\"已备份原文件并恢复默认 Hosts 配置\"}";
 }
 
+std::string setScanAdapterJson(const std::string& adapterName) {
+  const std::string requested = trimAscii(adapterName);
+  if (requested.empty() || toLowerAscii(requested) == "auto" || toLowerAscii(requested) == "default") {
+    setScanAdapterNameInternal(std::string());
+    return "{\\"ok\\":true,\\"selected_adapter\\":\\"auto\\"}";
+  }
+  const auto adapters = queryAdapters(false);
+  for (const auto& adapter : adapters) {
+    if (adapter.connected && _stricmp(adapter.name.c_str(), requested.c_str()) == 0 && !adapter.ip.empty()) {
+      setScanAdapterNameInternal(adapter.name);
+      return "{\\"ok\\":true,\\"selected_adapter\\":\\"" + jsonEscape(adapter.name) +
+             "\\",\\"ip\\":\\"" + jsonEscape(adapter.ip) + "\\",\\"prefix\\":" +
+             std::to_string(adapter.prefix) + ",\\"gateway\\":\\"" + jsonEscape(adapter.gateway) + "\\"}";
+    }
+  }
+  return "{\\"ok\\":false,\\"error\\":\\"所选网卡未连接或没有可用 IPv4 地址\\"}";
+}
+
 std::string networkInfoJson() {
   auto adapters = queryAdapters(false, true);
-  const auto adminStates = queryAdapterAdminStates();
-  std::string json = "{\"ok\":true,\"items\":[";
+  std::string json = "{\"ok\":true,\"selected_adapter\":\"" + jsonEscape(getScanAdapterName()) + "\",\"items\":[";
   for (size_t i = 0; i < adapters.size(); ++i) {
     if (i) json += ",";
     const auto& a = adapters[i];
@@ -2565,9 +2159,6 @@ std::string networkInfoJson() {
             ",\"gateway_rtt_ms\":" + std::to_string(a.gatewayRttMs) +
             ",\"dhcp\":" + (a.dhcp ? "true" : "false") + ",\"connected\":" + (a.connected ? "true" : "false") +
             ",\"is_default\":" + (a.isDefault ? "true" : "false") +
-            ",\"mac\":\"" + jsonEscape(a.mac) + "\",\"type\":\"" + jsonEscape(a.netType) +
-            "\",\"speed_mbps\":" + std::to_string(a.speedMbps) +
-            ",\"admin_up\":" + ((adminStates.count(a.name) ? adminStates.at(a.name) : a.connected) ? "true" : "false") +
             ",\"dns_primary\":\"" + jsonEscape(primary) + "\",\"dns_secondary\":\"" + jsonEscape(secondary) + "\",\"dns\":[";
     for (size_t j = 0; j < a.dns.size(); ++j) {
       if (j) json += ",";
@@ -2789,7 +2380,7 @@ std::string resolveHostIpJson(const std::string& host) {
 std::string scanLanIpsJson(const std::string& targetsSpec) {
   // 探测选项（mDNS/SSDP/NetBIOS 开关与窗口）随扫描参数以 '#' 传入，这里统一剥离并写入配置。
   std::string t = applyScanProbeOptions(targetsSpec);
-  if (t.empty() || t == "auto" || t == "subnet") return scanSubnetJson();
+  if (t.empty() || t == "auto" || t == "subnet") return scanSubnetJson(getScanAdapterName());
   return scanTargetsJson(t);
 }
 
@@ -2822,39 +2413,4 @@ std::string startupSetStateJson(const std::string& id,
     return ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"修改注册表启动项状态失败，请检查权限\"}";
   }
   return startupSetStateJson(id, source, enabled);
-}
-
-std::string setAdapterStateJson(const std::string& adapter, bool enable) {
-  std::string name = trimAscii(adapter);
-  if (name.empty()) return "{\"ok\":false,\"error\":\"请选择网卡\"}";
-  std::wstring wName = utf8ToWide(name);
-  std::string outText;
-  DWORD exitCode = 1;
-  std::wstring cmd = L"netsh interface set interface name=\"" + wName + L"\" admin=" + (enable ? L"enabled" : L"disabled");
-  bool done = runCmdCaptureUtf8(cmd, &outText, 12000, &exitCode);
-  if (!done) {
-    std::wstring cmd2 = L"netsh interface set interface \"" + wName + L"\" " + (enable ? L"enable" : L"disable");
-    done = runCmdCaptureUtf8(cmd2, &outText, 12000, &exitCode);
-  }
-  if (!done) {
-    std::string err = trimAscii(outText);
-    if (err.empty()) err = enable ? "启用网卡失败" : "禁用网卡失败";
-    return "{\"ok\":false,\"error\":\"" + jsonEscape(err) + "（启用/禁用网卡需要管理员权限）\"}";
-  }
-  return std::string("{\"ok\":true,\"message\":\"") + (enable ? "已启用网卡 " : "已禁用网卡 ") + jsonEscape(name) + "\"}";
-}
-
-std::string renewAdapterIpJson(const std::string& adapter) {
-  std::string name = trimAscii(adapter);
-  if (name.empty()) return "{\"ok\":false,\"error\":\"请选择网卡\"}";
-  std::wstring wName = utf8ToWide(name);
-  std::string outText;
-  runCmdCaptureUtf8(L"ipconfig /release \"" + wName + L"\"", &outText, 20000);  // 静态地址会失败，可忽略
-  bool renewOk = runCmdCaptureUtf8(L"ipconfig /renew \"" + wName + L"\"", &outText, 30000);
-  if (!renewOk) {
-    std::string err = trimAscii(outText);
-    if (err.empty()) err = "更新 IP 地址失败";
-    return "{\"ok\":false,\"error\":\"" + jsonEscape(err) + "（静态配置的网卡无法更新，操作需要管理员权限）\"}";
-  }
-  return "{\"ok\":true,\"message\":\"已向 DHCP 服务器重新申请 IP 地址\"}";
 }
