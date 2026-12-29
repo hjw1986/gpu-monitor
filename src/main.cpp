@@ -5,12 +5,7 @@
 #include "speedtest.h"
 #include "net_diag.h"
 #include "net_tools.h"
-#include "wv2_install.h"
-#include <gdiplus.h>
-#include <shlobj.h>
-#include <shellapi.h>
-#include <urlmon.h>
-#include <wininet.h>
+
 #include <dwmapi.h>
 #include <shlobj.h>
 #include <shellapi.h>
