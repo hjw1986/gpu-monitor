@@ -9,7 +9,7 @@
 #include <cwchar>
 #include <string>
 #include <thread>
-
+#include <shlobj.h>
 namespace {
 
 static std::wstring getInstallLogPath() {
@@ -62,9 +62,12 @@ static bool checkRuntimeFilesForVersion(const std::wstring& ver) {
         std::wstring exePath = std::wstring(root) + L"\\" + ver + L"\\msedgewebview2.exe";
         if (fileExistsW(exePath)) return true;
     }
-    wchar_t localApp[MAX_PATH]{};
-    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localApp))) {
-        std::wstring userExe = std::wstring(localApp) + L"\\Microsoft\\EdgeWebView\\Application\\" + ver + L"\\msedgewebview2.exe";
+   wchar_t localApp[MAX_PATH]{};
+    DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+        std::wstring userExe = std::wstring(localApp) +
+                               L"\\Microsoft\\EdgeWebView\\Application\\" +
+                               ver + L"\\msedgewebview2.exe";
         if (fileExistsW(userExe)) return true;
     }
     return false;
