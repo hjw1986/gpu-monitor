@@ -689,6 +689,10 @@ body.light .nt-btn.cancel-scan{color:#be123c;background:rgba(225,29,72,.12)}
 .nt-row input:focus,.nt-row select:focus{border-color:var(--cyan)}
 .nt-row input.nt-ip-narrow{flex:0 0 190px;min-width:140px}
 #ntAdapterSelect{min-width:240px;flex:1;background:var(--card-bg);border:1px solid var(--card-line);border-radius:8px;color:var(--txt);padding:8px 10px;font:inherit;font-size:12px;outline:none}
+#ntScanAdapter{flex:0 1 250px;min-width:180px;background:var(--card-bg);border:1px solid var(--card-line);border-radius:8px;color:var(--txt);padding:8px 10px;font:inherit;font-size:12px;outline:none}
+#ntScanAdapter:focus,#ntAdapterSelect:focus{border-color:var(--cyan)}
+#ntScanAdapter option{background:#121b2e;color:#e9f2ff}
+body.light #ntScanAdapter option{background:#f8faff;color:#162238}
 #ntAdapterSelect option{background:#121b2e;color:#e9f2ff}
 body.light #ntAdapterSelect option{background:#f8faff;color:#162238}
 .nt-muted{color:var(--muted);font-size:11.5px;line-height:1.6;flex:0 0 auto}
@@ -698,7 +702,7 @@ body.light #ntAdapterSelect option{background:#f8faff;color:#162238}
 .nt-item{display:grid;grid-template-columns:1fr 1.4fr auto;gap:10px;padding:9px 12px;border-bottom:1px solid var(--card-line);font-size:12px;color:var(--txt);align-items:center}
 .nt-item:last-child{border-bottom:0}
 .nt-ip-row{display:grid;grid-template-columns:minmax(180px,1.1fr) 1.3fr auto;align-items:center;gap:10px;padding:8px 11px;border-bottom:1px solid var(--card-line);font-size:12px;color:var(--txt);background:transparent}
-.nt-device-main{display:flex;flex-direction:column;gap:2px;min-width:0}.nt-device-main strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nt-device-ip{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}.nt-device-meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nt-device-type{color:var(--val);font-weight:600;display:inline-flex;align-items:center;gap:4px;vertical-align:-2px}.nt-device-type svg{width:13px;height:13px;flex:0 0 auto}.nt-dev-ico{color:var(--muted)}.nt-dev-ico.ico-router{color:var(--cyan)}.nt-dev-ico.ico-switch{color:var(--indigo)}.nt-dev-ico.ico-ap{color:var(--green)}.nt-dev-ico.ico-camera{color:var(--purple)}.nt-dev-ico.ico-phone{color:var(--amber)}.nt-dev-ico.ico-printer{color:var(--red)}.nt-dev-ico.ico-pc{color:var(--txt)}.nt-dev-ico.ico-unknown{color:var(--dim)}
+.nt-device-main{display:flex;flex-direction:column;gap:2px;min-width:0}.nt-device-main strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nt-device-ip{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}.nt-device-meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nt-device-type{color:var(--val);font-weight:600;display:inline-flex;align-items:center;gap:4px;vertical-align:-2px}.nt-device-type svg{width:13px;height:13px;flex:0 0 auto}.nt-dev-ico{color:var(--muted)}.nt-dev-ico.ico-router{color:var(--cyan)}.nt-dev-ico.ico-switch{color:var(--indigo)}.nt-dev-ico.ico-ap{color:var(--green)}.nt-dev-ico.ico-camera{color:var(--purple)}.nt-dev-ico.ico-phone{color:var(--amber)}.nt-dev-ico.ico-printer{color:var(--red)}.nt-dev-ico.ico-pc{color:var(--txt)}.nt-dev-ico.ico-unknown{color:var(--dim)}.nt-dev-ico.ico-iot{color:#22d3ee}
 .nt-ip-row{cursor:pointer}.nt-ip-row:hover{outline:1px solid var(--cyan)}
 .nt-ip-row:last-child{border-bottom:0}
 .nt-ip-row.occupied{background:rgba(63,224,140,.08);box-shadow:inset 3px 0 var(--green)}
@@ -751,6 +755,55 @@ body.light .nt-cell.dead{color:#b3243f}
 body.light .nt-countdown{color:#0369a1;background:rgba(2,132,199,.10);border-color:rgba(2,132,199,.28)}
 body:not(.light) .nt-status{color:#8fe6c2}
 @media(max-width:600px){.nt-item{grid-template-columns:1fr auto}.nt-item span:nth-child(2){grid-column:1}}
+
+/* ---------- 网卡卡片（可点击选择联动） ---------- */
+.nt-cards{flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px;margin-top:8px;padding-right:2px}
+.nt-cards::-webkit-scrollbar{width:8px}
+.nt-cards::-webkit-scrollbar-thumb{background:rgba(123,140,255,.35);border-radius:8px}
+.nt-ad-card{border:1px solid var(--card-line);border-radius:11px;background:var(--card-bg);padding:9px 12px;display:flex;flex-direction:column;gap:6px;cursor:pointer;transition:border-color .15s,box-shadow .15s,background .15s;position:relative}
+.nt-ad-card:hover{border-color:rgba(79,240,255,.45)}
+.nt-ad-card.sel{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan),0 0 14px rgba(79,240,255,.18);background:rgba(79,240,255,.06)}
+.nt-ad-card.sel::after{content:"✓ 已选中";position:absolute;right:10px;top:8px;font-size:10px;font-weight:700;color:var(--cyan)}
+.nt-ad-card.off{opacity:.62}
+.nt-ad-top{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.nt-ad-top strong{font-size:12.5px;color:var(--val);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:52%}
+.nt-ad-ico{flex:0 0 auto;display:inline-flex;color:var(--muted)}
+.nt-ad-ico svg{width:16px;height:16px}
+.nt-ad-card.wifi .nt-ad-ico{color:var(--green)}
+.nt-ad-card.wired .nt-ad-ico{color:var(--cyan)}
+.nt-ad-badges{display:inline-flex;gap:5px;align-items:center;flex-wrap:wrap}
+.nt-ad-badge{font-size:9.5px;font-weight:700;padding:1.5px 7px;border-radius:999px;border:1px solid var(--card-line);color:var(--muted);background:rgba(255,255,255,.04);white-space:nowrap}
+.nt-ad-badge.def{color:var(--cyan);border-color:rgba(79,240,255,.5);background:rgba(79,240,255,.12)}
+.nt-ad-badge.on{color:var(--green);border-color:rgba(63,224,140,.5);background:rgba(63,224,140,.1)}
+.nt-ad-badge.off{color:var(--red);border-color:rgba(255,77,106,.5);background:rgba(255,77,106,.12)}
+.nt-ad-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px 14px;font-size:11px;color:var(--muted);min-width:0}
+.nt-ad-grid b{color:var(--txt);font-weight:600;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nt-ad-grid .gwok b{color:var(--green)}
+.nt-ad-grid .gwbad b{color:var(--red)}
+.nt-ad-dns{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--muted);min-width:0}
+.nt-ad-dns .dchip{padding:1.5px 8px;border-radius:6px;background:rgba(123,140,255,.12);border:1px solid var(--card-line);color:var(--txt);font-variant-numeric:tabular-nums;font-size:10.5px;white-space:nowrap}
+.nt-ad-acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.nt-ad-acts .nt-btn{padding:3px 9px;font-size:11px}
+.nt-ad-acts .nt-btn.danger-act{color:#ffd5dd;border-color:rgba(255,77,106,.5)}
+body.light .nt-ad-card.sel{background:rgba(2,132,199,.07)}
+body.light .nt-ad-badge.on{color:#15803d;background:rgba(22,163,74,.1)}
+body.light .nt-ad-badge.off{color:#be123c;background:rgba(225,29,72,.1)}
+@media(max-width:600px){.nt-ad-grid{grid-template-columns:1fr 1fr}}
+
+/* ---------- 设备详情弹窗 ---------- */
+.nt-dev-pop{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:20;min-width:320px;max-width:min(460px,92%);padding:14px 16px;border-radius:13px;
+  background:linear-gradient(155deg,rgba(38,54,92,.985),rgba(11,16,29,.99));border:1px solid rgba(125,170,255,.45);
+  box-shadow:0 18px 48px rgba(0,0,0,.6),0 0 22px rgba(79,240,255,.2)}
+body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),rgba(241,245,253,.99));border-color:rgba(92,126,196,.35);box-shadow:0 14px 36px rgba(15,23,42,.2)}
+.nt-dev-pop.show{display:block}
+.nt-dev-pop h4{font-size:13.5px;color:var(--val);margin-bottom:8px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.nt-dev-pop .row{display:flex;justify-content:space-between;gap:12px;padding:4px 0;font-size:11.5px;border-bottom:1px dashed rgba(125,170,255,.14)}
+.nt-dev-pop .row span:first-child{color:var(--muted);flex:0 0 auto}
+.nt-dev-pop .row span:last-child{color:var(--txt);text-align:right;word-break:break-all;font-variant-numeric:tabular-nums}
+.nt-dev-pop .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.nt-dev-pop .acts .nt-btn{padding:4px 10px;font-size:11px}
+.nt-vendor-chip{display:inline-block;font-size:9.5px;font-weight:650;padding:1px 6px;border-radius:5px;margin-left:5px;vertical-align:1px;color:var(--indigo);border:1px solid rgba(123,140,255,.4);background:rgba(123,140,255,.12);max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nt-adp-chip{display:inline-block;font-size:9.5px;font-weight:600;padding:1px 6px;border-radius:5px;margin-left:5px;vertical-align:1px;color:var(--dim);border:1px solid var(--card-line);background:rgba(255,255,255,.04);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 </head>
 <body class="expanded">
@@ -1196,9 +1249,10 @@ body:not(.light) .nt-status{color:#8fe6c2}
    <div class="nt-status" id="ntDnsStatus"></div>
   </section>
   <section class="nt-pane" id="ntPaneScan">
-   <p class="nt-muted">扫描会结合 Ping、ARP/MAC、反向 DNS 和常见设备管理端口识别设备；可发现屏蔽 Ping 的局域网设备，并自动归类为路由器、交换机、AP/Wi-Fi、摄像头、手机、打印机、电脑/服务器、未知 等设备类型。设备名称依赖本地 DNS/设备服务，无法确认时归入“未知”，不会上传 MAC 查询。选择“设备列表”快速查看名称、类型、IP、MAC；“网段图”查看地址占用分布。</p>
+   <p class="nt-muted">扫描结合 Ping、ARP/MAC、mDNS / SSDP / NetBIOS 主动发现、设备名称关键字与内置 OUI 厂商库识别设备，归类为路由器、交换机、AP/Wi-Fi、摄像头、手机、打印机、电脑/服务器、智能设备、未知 九类，并标注厂商与所属网卡；可发现屏蔽 Ping 的设备。点击设备行查看识别依据，点击网段图或空闲 IP 直接加入多目标 Ping。全部识别在本机完成，不上传 MAC。</p>
    <div class="nt-row">
      <input id="ntScanTargets" placeholder="指定 IP / 多个 IP / 范围，如 192.168.1.20 或 192.168.1.10-192.168.1.80，留空自动扫描">
+     <select id="ntScanAdapter" title="选择自动扫描使用的网卡；指定了 IP 范围时此项不参与选段，仅用于设备归属标注"><option value="">自动（默认路由网卡）</option></select>
      <button class="nt-btn primary" id="ntScan">开始扫描</button>
      <button class="nt-btn cancel-scan" id="ntScanCancel" style="display:none">取消扫描</button>
    </div>
@@ -1249,11 +1303,17 @@ body:not(.light) .nt-status{color:#8fe6c2}
    <div class="nt-list" id="ntFreeIps"></div>
   </section>
   <section class="nt-pane" id="ntPaneNetwork">
-   <p class="nt-muted">查看活动网卡 IPv4、DHCP 状态、默认网关和当前 DNS。切换 DNS 会修改所选网卡的 IPv4 DNS 设置，需要管理员权限；恢复 DHCP DNS 可在下方选择“自动获取”。</p>
-   <div class="nt-row"><button class="nt-btn primary" id="ntNetReload">刷新网卡信息 / 网关检测</button><select id="ntAdapterSelect"></select></div>
-   <div class="nt-list" id="ntNetworkInfo"></div>
+   <p class="nt-muted">点击网卡卡片即可选中（与下方操作、DNS 编辑框联动）：高亮默认路由网卡，自动把该网卡当前 DNS 回填到编辑框。启用/禁用网卡、更新 DHCP、切换 DNS 均需管理员权限。</p>
+   <div class="nt-row"><button class="nt-btn primary" id="ntNetReload">刷新网卡信息 / 网关检测</button><select id="ntAdapterSelect" title="当前选中的网卡（点击卡片或直接切换）"></select></div>
+   <div class="nt-cards" id="ntNetworkInfo"></div>
    <div class="nt-row"><input id="ntDnsPrimary" placeholder="首选 DNS，例如 223.5.5.5"><input id="ntDnsSecondary" placeholder="备用 DNS，例如 119.29.29.29"></div>
-   <div class="nt-row"><button class="nt-btn primary" id="ntDnsApply">应用 DNS 设置</button><button class="nt-btn" id="ntDnsDhcp">恢复自动获取 DNS</button></div>
+   <div class="nt-row">
+    <button class="nt-btn primary" id="ntDnsApply">应用 DNS 到选中网卡</button>
+    <button class="nt-btn" id="ntDnsDhcp">恢复自动获取 DNS</button>
+    <button class="nt-btn dns-preset" data-dns="223.5.5.5,119.29.29.29" title="阿里 223.5.5.5 + 腾讯 119.29.29.29，填入后可点应用">一键填入国内公共 DNS</button>
+    <button class="nt-btn" id="ntAdRenew" title="ipconfig /release + /renew，向 DHCP 服务器重新申请 IP">更新选中网卡 IP</button>
+    <button class="nt-btn" id="ntAdToggle" title="netsh 启用 / 禁用该网卡">禁用选中网卡</button>
+   </div>
    <div class="nt-status" id="ntNetworkStatus"></div>
   </section>
   <section class="nt-pane" id="ntPaneHosts">
@@ -1264,6 +1324,7 @@ body:not(.light) .nt-status{color:#8fe6c2}
    <div class="nt-list" id="ntHostsList"></div>
   </section>
  </div>
+ <div class="nt-dev-pop" id="ntDevPop"></div>
 </div>
 
 <script>
@@ -2960,7 +3021,7 @@ body:not(.light) .nt-status{color:#8fe6c2}
         navigator.clipboard.writeText(t).then(function(){ showToast(okMsg||'已复制'); }).catch(function(){});
       }
     }
-    var ntScanTimer=0, ntScanCountdownTimer=0, ntScanStartedAt=0, ntScanEstimatedSec=0, ntScanLastTotal=0, ntScanLastDone=0, ntScanFilter='all', ntScanView='devices', ntScanLastItems=[], ntScanLastSubnet='', ntScanActive=false, ntScanFallbackTimer=0, ntScanFallbackPct=0, ntScanLastSig='', ntScanListSig='';
+    var ntScanTimer=0, ntScanCountdownTimer=0, ntScanStartedAt=0, ntScanEstimatedSec=0, ntScanLastTotal=0, ntScanLastDone=0, ntScanFilter='all', ntScanView='devices', ntScanLastItems=[], ntScanLastSubnet='', ntScanActive=false, ntScanFallbackTimer=0, ntScanFallbackPct=0, ntScanLastSig='', ntScanListSig='', ntScanLastAdapter='';
 
     // ===== 高级探测选项（mDNS / SSDP / NetBIOS 开关与窗口）=====
     var NT_PROBE_KEY='gpumon_nt_probe_v1';
@@ -3007,8 +3068,11 @@ body:not(.light) .nt-status{color:#8fe6c2}
       ntUpdateProbeRowDisabled();
     }
     // 以 '#' 附加在扫描参数之后，交给后端解析：主体为空时仍走自动网段扫描。
+    // adapter= 为空时后端沿用默认路由网卡；名称里剥离分隔符避免破坏参数解析。
     function ntBuildProbeOpts(){
-      return '#probe='+(ntProbeCfg.enabled?1:0)+';ssdp='+(ntProbeCfg.ssdp?1:0)+';mdns='+(ntProbeCfg.mdns?1:0)+';nb='+(ntProbeCfg.netbios?1:0)+';win='+ntProbeCfg.win;
+      var sa=ntEl('ntScanAdapter');
+      var adp=(sa&&sa.value||'').replace(/[#;,&]/g,' ').trim();
+      return '#probe='+(ntProbeCfg.enabled?1:0)+';ssdp='+(ntProbeCfg.ssdp?1:0)+';mdns='+(ntProbeCfg.mdns?1:0)+';nb='+(ntProbeCfg.netbios?1:0)+';win='+ntProbeCfg.win+';adapter='+adp;
     }
     var suSourceFilter='all', suAllItems=[], ntHostsResetConfirm=false, ntHostsResetTimer=0;
     var suSourceNames={all:'全部',run:'注册表 Run',runonce:'RunOnce',folder:'Startup 文件夹',uwp:'UWP 登录任务',service:'服务',task:'任务计划程序'};
@@ -3168,6 +3232,7 @@ body:not(.light) .nt-status{color:#8fe6c2}
       '手机':{cls:'ico-phone',svg:'<rect x="7" y="3" width="10" height="18" rx="2.6"/><path d="M10.3 18h3.4"/>'},
       '打印机':{cls:'ico-printer',svg:'<path d="M7 8V3.8h10V8"/><rect x="4" y="8" width="16" height="8" rx="2"/><path d="M7 16h10v4.2H7z"/><path d="M16.5 11h.01"/>'},
       '电脑/服务器':{cls:'ico-pc',svg:'<rect x="3.5" y="4" width="17" height="6.5" rx="2"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="2"/><path d="M7 7.2h.01M17 7.2h.01M7 16.8h.01M17 16.8h.01"/>'},
+      '智能设备':{cls:'ico-iot',svg:'<circle cx="12" cy="12" r="3.2"/><path d="M12 4.2v2.2M12 17.6v2.2M4.2 12h2.2M17.6 12h2.2M6.5 6.5l1.6 1.6M15.9 15.9l1.6 1.6M17.5 6.5l-1.6 1.6M8.1 15.9l-1.6 1.6"/>'},
       '未知':{cls:'ico-unknown',svg:'<circle cx="12" cy="12" r="8.6"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.5 2.3c-.75.35-1.1.85-1.1 1.6"/><path d="M12 16.7h.01"/>'}
     };
     function ntScanTypeMeta(type){
@@ -3184,6 +3249,7 @@ body:not(.light) .nt-status{color:#8fe6c2}
       else if(hasAny(['手机','phone','iphone','android'])) key='手机';
       else if(hasAny(['打印','printer'])) key='打印机';
       else if(hasAny(['电脑','服务','server','desktop','笔记本','laptop','主机'])||isWord('pc')) key='电脑/服务器';
+      else if(hasAny(['iot','smart','speaker','tv','电视','音箱','音响','插座','plug','switch-plug','chromecast','sonos','tuya','espressif','watchdog'])) key='智能设备';
       if(!key) key='未知';
       return NT_SCAN_DEVICE_TYPES[key];
     }
@@ -3199,7 +3265,7 @@ body:not(.light) .nt-status{color:#8fe6c2}
       items=items||[];
       ntScanLastItems=items;
       var mode=filterMode||ntScanFilter||'all';
-      var sig=ntScanView+'|'+mode+'|'+items.map(function(it){return (it.ip||'')+':'+(it.status||(it.alive?'alive':'dead'))+':'+(it.device_name||'')+':'+(it.device_type||'')+':'+(it.mac||'');}).join('|');
+      var sig=ntScanView+'|'+mode+'|'+items.map(function(it){return (it.ip||'')+':'+(it.status||(it.alive?'alive':'dead'))+':'+(it.device_name||'')+':'+(it.device_type||'')+':'+(it.mac||'')+':'+(it.vendor||'')+':'+(it.name_source||'')+':'+(it.adapter||'');}).join('|');
       if(!items.length) sig+='|'+(running?'running':'idle');
       if(sig===ntScanListSig) return;
       ntScanListSig=sig;
@@ -3218,14 +3284,30 @@ body:not(.light) .nt-status{color:#8fe6c2}
         ntSetScanView(ntScanView);
         return;
       }
-      list.innerHTML=shown.map(function(it){
+      // 在线设备优先 + 按设备类型重要性排序，同类型按末段 IP 升序，方便一眼抓重点
+      var NT_TYPE_RANK={'路由器':0,'AP/Wi-Fi':1,'交换机':2,'摄像头':3,'打印机':4,'智能设备':5,'手机':6,'电脑/服务器':7,'未知':8};
+      var rankOf=function(it){
+        var st=ntScanItemStatus(it);
+        var base=(st==='alive')?0:(st==='wait'?2:1);
+        var tr=NT_TYPE_RANK[String(it.device_type||'').trim()];
+        if(tr==null) tr=9;
+        return base*100+tr;
+      };
+      var lastNum=function(it){ var m=String(it.ip||'').match(/\.(\d+)$/); return m?parseInt(m[1],10):0; };
+      var sorted=shown.slice().sort(function(a,b){
+        var ra=rankOf(a), rb=rankOf(b);
+        if(ra!==rb) return ra-rb;
+        return lastNum(a)-lastNum(b);
+      });
+      list.innerHTML=sorted.map(function(it){
         var st=it.status||(it.alive?'alive':'dead'), isOcc=(st==='alive'), isWait=(st==='wait');
         var rowCls=isOcc?'occupied':(isWait?'':'free');
-        var stateTxt=isOcc?(it.rtt_ms>=0?'在线 · Ping':'在线 · ARP'): (isWait?'等待探测':'无响应 / 疑似空闲');
+        var stateTxt=isOcc?(it.rtt_ms>=0?'在线 · Ping '+it.rtt_ms+'ms':'在线 · ARP'): (isWait?'等待探测':'无响应 / 疑似空闲');
         var name=it.device_name||it.hostname||(isOcc?'未命名设备':'—');
         var type=it.device_type||'';
-        var info=[type,it.mac?'MAC '+it.mac:''].filter(Boolean).join(' · ')||(isWait?'正在识别':'无设备信息');
-        return '<div class="nt-ip-row '+rowCls+'" data-scan-ip="'+ntEsc(it.ip)+'" title="点击将 '+ntEsc(it.ip)+' 添加到多目标 Ping"><div class="nt-device-main"><strong>'+ntEsc(name)+'</strong><span class="nt-device-ip">'+ntEsc(it.ip)+'</span></div><span class="nt-muted nt-device-meta">'+ntScanTypeBadge(type)+(it.mac?((type?' · ':'')+'MAC '+ntEsc(it.mac)):'')+'</span><span class="nt-ip-state">'+stateTxt+'</span></div>';
+        var vendor=it.vendor?'<span class="nt-vendor-chip" title="MAC 厂商 OUI 识别">'+ntEsc(it.vendor)+'</span>':'';
+        var adp=(it.adapter&&ntScanLastAdapter&&it.adapter!==ntScanLastAdapter)?'<span class="nt-adp-chip" title="设备归属网卡：'+ntEsc(it.adapter)+'">跨网卡</span>':'';
+        return '<div class="nt-ip-row '+rowCls+'" data-scan-ip="'+ntEsc(it.ip)+'" title="点击查看 '+ntEsc(it.ip)+' 的识别详情"><div class="nt-device-main"><strong>'+ntEsc(name)+vendor+adp+'</strong><span class="nt-device-ip">'+ntEsc(it.ip)+(it.mac?' · MAC '+ntEsc(it.mac):'')+'</span></div><span class="nt-muted nt-device-meta">'+ntScanTypeBadge(type)+(it.name_source?(' · 名称来自 '+ntEsc(it.name_source)):'')+'</span><span class="nt-ip-state">'+stateTxt+'</span></div>';
       }).join('');
       ntSetScanView(ntScanView);
     }
@@ -3273,7 +3355,7 @@ body:not(.light) .nt-status{color:#8fe6c2}
 
     function ntClose(){
       if(ntScanTimer){ clearInterval(ntScanTimer); ntScanTimer=0; }
-      ntStopCountdown(); ntStopFallbackProgress();
+      ntStopCountdown(); ntStopFallbackProgress(); ntHideDevPop();
       var ov=ntEl('netToolsOverlay'); if(ov) ov.classList.remove('show');
     }
     function ntOpen(tab){
@@ -3311,27 +3393,105 @@ body:not(.light) .nt-status{color:#8fe6c2}
         }).join('') : '<div class="nt-item"><span>暂无自定义 Hosts 条目</span><span></span><span></span></div>';
       }).catch(function(){ ntSetStatus('ntHostsStatus', '读取 Hosts 请求失败', true); });
     }
+    // ===== 网卡页签：卡片式选择联动 =====
+    var ntAdCache=[];          // 最近一次 getNetworkAdapters 结果
+    var ntAdSel='';            // 当前选中网卡名
+    function ntAdFind(name){ for(var i=0;i<ntAdCache.length;i++){ if(ntAdCache[i].name===name) return ntAdCache[i]; } return null; }
+    function ntAdIco(it){
+      if(it.type==='wireless') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 9a11 11 0 0 1 15 0"/><path d="M7.3 12.1a7 7 0 0 1 9.4 0"/><path d="M10.1 15.2a3.4 3.4 0 0 1 3.8 0"/><circle cx="12" cy="18.2" r="1.05" fill="currentColor"/></svg>';
+      if(it.type==='wired') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3.5" width="12" height="10" rx="1.6"/><path d="M9 13.5v3h6v-3"/><path d="M12 16.5v4"/><path d="M9.5 6.5v2.5M12 6.5v2.5M14.5 6.5v2.5"/></svg>';
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.4"/><path d="M3.6 12h16.8M12 3.6c2.6 2.4 2.6 14.4 0 16.8M12 3.6c-2.6 2.4-2.6 14.4 0 16.8"/></svg>';
+    }
+    function ntAdFillDns(name, force){
+      var p=ntEl('ntDnsPrimary'), s=ntEl('ntDnsSecondary'); if(!p||!s) return;
+      var it=ntAdFind(name);
+      if(!it){ return; }
+      var arr=Array.isArray(it.dns)?it.dns:[];
+      if(!arr.length){ p.value=''; s.value=''; return; }
+      p.value=(it.dns_primary||arr[0]||'').trim();
+      s.value=(it.dns_secondary||(arr[1]||'')||'').trim();
+    }
+    function ntAdSelect(name){
+      if(!name) return;
+      ntAdSel=name;
+      var sel=ntEl('ntAdapterSelect'); if(sel) sel.value=name;
+      ntAdFillDns(name,true);
+      document.querySelectorAll('#ntNetworkInfo .nt-ad-card').forEach(function(c){ c.classList.toggle('sel', c.getAttribute('data-ad-name')===name); });
+      var it=ntAdFind(name);
+      var tb=ntEl('ntAdToggle');
+      if(tb && it) tb.textContent=(it.admin_up===false?'启用':'禁用')+'选中网卡';
+      if(it) ntSetStatus('ntNetworkStatus', '已选中：'+it.name+(it.ip?('（'+it.ip+(it.prefix>=0?'/'+it.prefix:'')+'）'):'（无 IPv4）')+'，DNS 编辑框已同步该网卡当前设置');
+    }
+    function ntAdRenderCards(items){
+      var list=ntEl('ntNetworkInfo'); if(!list) return;
+      if(!items.length){ list.innerHTML='<div class="nt-item"><span>未检测到网卡</span></div>'; return; }
+      list.innerHTML=items.map(function(it){
+        var disabled=(it.admin_up===false);
+        var off=!it.connected||disabled;
+        var ip=it.ip||'-'; if(it.ip&&it.prefix>=0) ip+='/'+it.prefix;
+        var gw=it.gateway||'未检测到';
+        var gwCls=it.gateway_found?((it.gateway_reachable?'gwok':'gwbad')):'';
+        var gwNote=it.gateway_found?(it.gateway_reachable?('· 通 '+(it.gateway_rtt_ms>=0?it.gateway_rtt_ms:'0')+'ms'):'· 不通/未检测'):'· 无默认网关';
+        var spd=it.speed_mbps>0?(it.speed_mbps>=1000?(it.speed_mbps/1000).toFixed(1)+' Gbps':it.speed_mbps+' Mbps'):'—';
+        var dnsArr=Array.isArray(it.dns)?it.dns:[];
+        var dnsHtml=dnsArr.length?('<span>DNS:</span>'+dnsArr.map(function(d){return '<span class="dchip">'+ntEsc(d)+'</span>';}).join('')):'<span>DNS：自动获取</span>';
+        var badges='';
+        if(it.is_default) badges+='<span class="nt-ad-badge def">默认路由</span>';
+        if(disabled) badges+='<span class="nt-ad-badge off">已禁用</span>';
+        else if(it.connected) badges+='<span class="nt-ad-badge on">已连接</span>';
+        else badges+='<span class="nt-ad-badge">未连接</span>';
+        badges+='<span class="nt-ad-badge">'+(it.dhcp?'DHCP':'静态 IP')+'</span>';
+        if(it.type==='wireless') badges+='<span class="nt-ad-badge">Wi-Fi</span>';
+        var acts='<button class="nt-btn" data-ad-op="toggle" data-ad-name="'+ntEsc(it.name)+'" data-ad-up="'+(disabled?'0':'1')+'">'+(disabled?'启用':'禁用')+'</button>'
+          +'<button class="nt-btn" data-ad-op="renew" data-ad-name="'+ntEsc(it.name)+'">更新 DHCP IP</button>';
+        if(it.ip) acts+='<button class="nt-btn" data-ad-op="scan" data-ad-name="'+ntEsc(it.name)+'">扫描此网段</button>';
+        return '<div class="nt-ad-card'+(it.name===ntAdSel?' sel':'')+(off?' off':'')+' '+(it.type||'other')+'" data-ad-name="'+ntEsc(it.name)+'">'
+          +'<div class="nt-ad-top"><span class="nt-ad-ico">'+ntAdIco(it)+'</span><strong title="'+ntEsc(it.name)+'">'+ntEsc(it.name)+'</strong><span class="nt-ad-badges">'+badges+'</span></div>'
+          +'<div class="nt-ad-grid"><span>IPv4 <b>'+ntEsc(ip)+'</b></span><span class="'+gwCls+'">网关 <b>'+ntEsc(gw)+'</b> '+ntEsc(gwNote)+'</span><span>DHCP 服务器 <b>'+ntEsc(it.dhcp_server||'-')+'</b></span><span>MAC <b>'+ntEsc(it.mac||'-')+'</b></span><span>链路速率 <b>'+ntEsc(spd)+'</b></span><span>子网 <b>'+(it.prefix>=0?'/'+it.prefix:'-')+'</b></span></div>'
+          +'<div class="nt-ad-dns">'+dnsHtml+'</div>'
+          +'<div class="nt-ad-acts">'+acts+'</div></div>';
+      }).join('');
+    }
     function ntLoadNetwork(){
-      if(typeof window.getNetworkAdapters!=='function') return;
+      if(typeof window.getNetworkAdapters!=='function'){ ntSetStatus('ntNetworkStatus','网卡读取接口不可用',true); return; }
       window.getNetworkAdapters().then(function(r){
         var sel=ntEl('ntAdapterSelect'), list=ntEl('ntNetworkInfo'); if(!sel||!list) return;
         if(!r || !r.ok){ ntSetStatus('ntNetworkStatus', (r&&(r.error||r.err))||'读取网卡失败', true); return; }
-        var items=r.items||[], prev=sel.value;
-        sel.innerHTML=items.map(function(it){ return '<option value="'+ntEsc(it.name)+'">'+ntEsc(it.name+' ('+(it.ip||'无IP')+')')+'</option>'; }).join('');
-        if(prev && Array.prototype.some.call(sel.options,function(o){return o.value===prev;})) sel.value=prev;
-        var cur=items.filter(function(it){return it.name===sel.value;})[0]||items[0];
-        var curDns=cur?(Array.isArray(cur.dns)?cur.dns:(cur.dns?String(cur.dns).split(','):[])):[];
-        if(cur && !ntEl('ntDnsPrimary').value && curDns.length) ntEl('ntDnsPrimary').value=curDns[0].trim();
-        list.innerHTML=items.length ? items.map(function(it){
-          var dns=Array.isArray(it.dns)?it.dns.join(', '):(it.dns||'自动');
-          var gateway=it.gateway||'未检测到 IPv4 默认网关';
-          var ip=it.ip||'-';
-          if(it.prefix>=0) ip+='/'+it.prefix;
-          var dhcpServer=it.dhcp_server||'-';
-          return '<div class="nt-item"><strong>'+ntEsc(it.name)+'</strong><span class="nt-muted" style="min-width:0;overflow-wrap:anywhere">IPv4: '+ntEsc(ip)+' · 网关: '+ntEsc(gateway)+' · DHCP 服务器: '+ntEsc(dhcpServer)+' · DNS: '+ntEsc(dns)+'</span><span>'+(it.connected?'已连接':'未连接')+' · '+(it.dhcp?'DHCP':'静态')+(it.is_default?' · 默认路由':'')+'</span></div>';
-        }).join('') : '<div class="nt-item"><span>未检测到活动网卡</span><span></span><span></span></div>';
-        ntSetStatus('ntNetworkStatus', '已刷新 '+items.length+' 个网卡');
+        var items=r.items||[];
+        ntAdCache=items;
+        var prev=ntAdSel||sel.value;
+        sel.innerHTML=items.map(function(it){ return '<option value="'+ntEsc(it.name)+'">'+ntEsc(it.name+' ('+(it.ip||'无IP')+(it.admin_up===false?' · 已禁用':'')+')')+'</option>'; }).join('');
+        if(!ntAdFind(prev)){
+          var def=items.filter(function(it){return it.is_default;})[0]||items.filter(function(it){return it.connected&&it.ip;})[0]||items[0];
+          prev=def?def.name:'';
+        }
+        ntAdSel=prev;
+        sel.value=prev;
+        ntAdRenderCards(items);
+        ntAdFillDns(prev,false);
+        var cur=ntAdFind(prev);
+        var tb=ntEl('ntAdToggle'); if(tb&&cur) tb.textContent=(cur.admin_up===false?'启用':'禁用')+'选中网卡';
+        var online=items.filter(function(it){return it.connected;}).length;
+        ntSetStatus('ntNetworkStatus', '已刷新 '+items.length+' 个网卡（'+online+' 个已连接），当前选中：'+(cur?cur.name:'无'));
       }).catch(function(){ ntSetStatus('ntNetworkStatus', '读取网卡请求失败', true); });
+    }
+    // 扫描页签的“扫描网卡”下拉：复用网卡缓存，默认项为空 = 默认路由网卡
+    function ntFillScanAdapter(){
+      var sa=ntEl('ntScanAdapter'); if(!sa) return;
+      var fill=function(items){
+        var prev=sa.value;
+        sa.innerHTML='<option value="">自动（默认路由网卡）</option>'+items.map(function(it){
+          return '<option value="'+ntEsc(it.name)+'">'+ntEsc(it.name+(it.ip?'（'+it.ip+'）':'（无 IPv4）')+(it.admin_up===false?' · 已禁用':''))+'</option>';
+        }).join('');
+        if(prev && sa.querySelector('option[value="'+prev.replace(/"/g,'\\"')+'"]')) sa.value=prev;
+      };
+      if(ntAdCache.length){ fill(ntAdCache.filter(function(it){return it.ip;})); return; }
+      if(typeof window.getNetworkAdapters!=='function') return;
+      window.getNetworkAdapters().then(function(r){
+        if(!r || !r.ok) return;
+        ntAdCache=r.items||[];
+        fill(ntAdCache.filter(function(it){return it.ip;}));
+      }).catch(function(){});
     }
     function suRender(){
       var list=ntEl('startupList'); if(!list) return;
@@ -3450,7 +3610,7 @@ body:not(.light) .nt-status{color:#8fe6c2}
       var raw=(rawAll.split('#')[0]||'').trim();   // 扫描主体，去掉可能残留的选项段
       var probeOpts=ntBuildProbeOpts();            // 探测开关随参数一并下发
       var estTotal=ntEstimateTotalFromInput(raw);
-      ntScanLastSig=''; ntScanListSig=''; ntScanLastItems=[]; ntScanLastSubnet='';
+      ntScanLastSig=''; ntScanListSig=''; ntScanLastItems=[]; ntScanLastSubnet=''; ntScanLastAdapter=(ntEl('ntScanAdapter')&&ntEl('ntScanAdapter').value)||'';
       ntSetScanControlsRunning(true);
       ntStartCountdown(estTotal);
       ntUpdateScanProgress(0, estTotal, '', true);
@@ -3498,9 +3658,50 @@ body:not(.light) .nt-status{color:#8fe6c2}
       var ip=b.getAttribute('data-pick-ip'); if(!ip) return;
       ntOpenPingForIp(ip);
     });
+    function ntHideDevPop(){ var p=ntEl('ntDevPop'); if(p){ p.classList.remove('show'); p.innerHTML=''; } }
+    function ntDevSummary(it){
+      var st=ntScanItemStatus(it);
+      return [it.ip, it.device_name||it.hostname||'未命名', it.device_type||'未知', it.vendor?('厂商 '+it.vendor):'', it.mac?('MAC '+it.mac):'', (st==='alive'?(it.rtt_ms>=0?('在线 Ping '+it.rtt_ms+'ms'):'在线 ARP'):'无响应/疑似空闲'), it.name_source?('名称来源 '+it.name_source):''].filter(Boolean).join(' | ');
+    }
+    function ntShowDevice(ip){
+      var pop=ntEl('ntDevPop'); if(!pop) return;
+      var it=null;
+      for(var i=0;i<ntScanLastItems.length;i++){ if(ntScanLastItems[i].ip===ip){ it=ntScanLastItems[i]; break; } }
+      if(!it){ showToast('该 IP 不在本轮扫描结果中', true); return; }
+      var st=ntScanItemStatus(it), isOcc=(st==='alive'), isWait=(st==='wait');
+      var rows=[];
+      rows.push('<div class="row"><span>IP 地址</span><span>'+ntEsc(it.ip)+'</span></div>');
+      rows.push('<div class="row"><span>状态</span><span style="color:'+(isOcc?'var(--green)':(isWait?'var(--dim)':'var(--red)'))+'">'+ntEsc(isOcc?(it.rtt_ms>=0?('在线 · Ping 回包 '+it.rtt_ms+' ms'):'在线 · 仅 ARP 命中（设备屏蔽 Ping）'):(isWait?'等待探测':'无响应 / 疑似空闲'))+'</span></div>');
+      rows.push('<div class="row"><span>设备类型</span><span>'+ntScanTypeBadge(it.device_type||'未知')+'</span></div>');
+      rows.push('<div class="row"><span>厂商</span><span>'+ntEsc(it.vendor||'未识别（OUI 未命中或为随机 MAC）')+'</span></div>');
+      rows.push('<div class="row"><span>MAC 地址</span><span>'+ntEsc(it.mac||'-')+'</span></div>');
+      rows.push('<div class="row"><span>设备名称</span><span>'+ntEsc(it.device_name||it.hostname||'-')+'</span></div>');
+      rows.push('<div class="row"><span>名称来源</span><span>'+ntEsc(it.name_source||(it.hostname?'':'未获取（可尝试开启 mDNS/NetBIOS 后重扫）'))+'</span></div>');
+      if(it.adapter) rows.push('<div class="row"><span>归属网卡</span><span>'+ntEsc(it.adapter)+'</span></div>');
+      var head='<h4>'+ntEsc(it.device_name||it.hostname||(isOcc?'未命名设备':it.ip))+' '+ntScanTypeBadge(it.device_type||'')+(it.vendor?('<span class="nt-vendor-chip">'+ntEsc(it.vendor)+'</span>'):'')+'</h4>';
+      var acts='<div class="acts">'
+        +'<button class="nt-btn primary" data-dev-act="ping">加入多目标 Ping</button>'
+        +(isOcc?'<button class="nt-btn" data-dev-act="diag">网络排查此 IP</button>':'')
+        +'<button class="nt-btn" data-dev-act="copy">复制设备信息</button>'
+        +'<button class="nt-btn" data-dev-act="close">关闭</button></div>';
+      pop.innerHTML=head+rows.join('')+acts;
+      pop.setAttribute('data-ip', it.ip);
+      pop.classList.add('show');
+    }
+    if(ntEl('ntDevPop')) ntEl('ntDevPop').addEventListener('click',function(e){
+      var b=e.target.closest?e.target.closest('[data-dev-act]'):null; if(!b) return;
+      var act=b.getAttribute('data-dev-act');
+      var ip=ntEl('ntDevPop').getAttribute('data-ip')||'';
+      var it=null;
+      for(var i=0;i<ntScanLastItems.length;i++){ if(ntScanLastItems[i].ip===ip){ it=ntScanLastItems[i]; break; } }
+      if(act==='close'){ ntHideDevPop(); return; }
+      if(act==='ping'){ ntHideDevPop(); ntOpenPingForIp(ip); return; }
+      if(act==='diag'){ ntHideDevPop(); ntClose(); if(typeof openNdModal==='function') openNdModal(ip); return; }
+      if(act==='copy'){ if(it) ntCopyTextFallback(ntDevSummary(it),'已复制设备信息'); return; }
+    });
     if(ntEl('ntFreeIps')) ntEl('ntFreeIps').addEventListener('click',function(e){
       var row=e.target.closest?e.target.closest('[data-scan-ip]'):null; if(!row) return;
-      ntOpenPingForIp(row.getAttribute('data-scan-ip'));
+      ntShowDevice(row.getAttribute('data-scan-ip'));
     });
     if(ntEl('ntScanGrid')) ntEl('ntScanGrid').addEventListener('click',function(e){
       var cell=e.target.closest?e.target.closest('.nt-cell'):null; if(!cell||cell.classList.contains('net')) return;
@@ -3536,16 +3737,68 @@ body:not(.light) .nt-status{color:#8fe6c2}
       if(typeof window.removeHostsEntry!=='function'){ ntSetStatus('ntHostsStatus', 'Hosts 删除接口不可用', true); return; }
       window.removeHostsEntry(b.getAttribute('data-del-host')).then(function(r){ ntSetStatus('ntHostsStatus', (r&&(r.msg||r.message||r.error||r.err))||((r&&r.ok)?'已删除':'删除失败'), !(r&&r.ok)); if(r&&r.ok) ntLoadHosts(); }).catch(function(){ ntSetStatus('ntHostsStatus', '删除 Hosts 请求失败', true); });
     });
+    function ntAdSetState(name, enable){
+      if(!name){ ntSetStatus('ntNetworkStatus','请先点击选择网卡',true); return; }
+      if(typeof window.setAdapterState!=='function'){ ntSetStatus('ntNetworkStatus','后端未接入 setAdapterStateJson 接口（需在宿主里绑定 window.setAdapterState）',true); return; }
+      ntSetStatus('ntNetworkStatus', '正在'+(enable?'启用':'禁用')+' '+name+'…');
+      window.setAdapterState(name, enable).then(function(r){
+        ntSetStatus('ntNetworkStatus', (r&&(r.message||r.msg||r.error||r.err))||((r&&r.ok)?'网卡状态已更新':'操作失败'), !(r&&r.ok));
+        ntLoadNetwork();
+      }).catch(function(){ ntSetStatus('ntNetworkStatus','网卡状态请求异常',true); });
+    }
+    function ntAdRenewRun(name){
+      if(!name){ ntSetStatus('ntNetworkStatus','请先点击选择网卡',true); return; }
+      if(typeof window.renewAdapterIp!=='function'){ ntSetStatus('ntNetworkStatus','后端未接入 renewAdapterIpJson 接口（需在宿主里绑定 window.renewAdapterIp）',true); return; }
+      var it=ntAdFind(name);
+      if(it && !it.dhcp){ ntSetStatus('ntNetworkStatus','该网卡为静态 IP，更新 DHCP 不会改变地址；如需自动获取请先在系统里改为 DHCP',true); }
+      ntSetStatus('ntNetworkStatus', '正在向 DHCP 服务器更新 '+name+' 的 IP…');
+      window.renewAdapterIp(name).then(function(r){
+        ntSetStatus('ntNetworkStatus', (r&&(r.message||r.msg||r.error||r.err))||((r&&r.ok)?'IP 已更新':'更新失败'), !(r&&r.ok));
+        ntLoadNetwork();
+      }).catch(function(){ ntSetStatus('ntNetworkStatus','更新 IP 请求异常',true); });
+    }
     if(ntEl('ntNetReload')) ntEl('ntNetReload').addEventListener('click', ntLoadNetwork);
+    if(ntEl('ntAdapterSelect')) ntEl('ntAdapterSelect').addEventListener('change', function(){ ntAdSelect(this.value); });
+    if(ntEl('ntNetworkInfo')) ntEl('ntNetworkInfo').addEventListener('click',function(e){
+      var op=e.target.closest?e.target.closest('[data-ad-op]'):null;
+      if(op){
+        e.stopPropagation();
+        var name=op.getAttribute('data-ad-name'), act=op.getAttribute('data-ad-op');
+        ntAdSelect(name);
+        if(act==='toggle') ntAdSetState(name, op.getAttribute('data-ad-up')==='1'?false:true);
+        else if(act==='renew') ntAdRenewRun(name);
+        else if(act==='scan'){ ntFillScanAdapter(); var sa=ntEl('ntScanAdapter'); if(sa){ sa.value=name; } ntOpen('scan'); showToast('已切换到扫描页签：'+name+'（点击开始扫描）'); }
+        return;
+      }
+      var card=e.target.closest?e.target.closest('[data-ad-name]'):null;
+      if(card) ntAdSelect(card.getAttribute('data-ad-name'));
+    });
+    if(ntEl('ntAdRenew')) ntEl('ntAdRenew').addEventListener('click', function(){ ntAdRenewRun(ntAdSel); });
+    if(ntEl('ntAdToggle')) ntEl('ntAdToggle').addEventListener('click', function(){
+      var it=ntAdFind(ntAdSel); if(!it){ ntSetStatus('ntNetworkStatus','请先点击选择网卡',true); return; }
+      ntAdSetState(it.name, it.admin_up===false);
+    });
+    document.querySelectorAll('.dns-preset').forEach(function(b){
+      b.addEventListener('click',function(){
+        var arr=String(b.getAttribute('data-dns')||'').split(',');
+        var p=ntEl('ntDnsPrimary'), s=ntEl('ntDnsSecondary');
+        if(p) p.value=(arr[0]||'').trim();
+        if(s) s.value=(arr[1]||'').trim();
+        ntSetStatus('ntNetworkStatus','已填入公共 DNS，点击“应用 DNS 到选中网卡”生效');
+      });
+    });
     if(ntEl('ntDnsApply')) ntEl('ntDnsApply').addEventListener('click',function(){
       if(typeof window.setAdapterDns!=='function') return;
-      var adp=ntEl('ntAdapterSelect').value, p=(ntEl('ntDnsPrimary').value||'').trim(), s=(ntEl('ntDnsSecondary').value||'').trim();
+      var adp=ntAdSel||ntEl('ntAdapterSelect').value, p=(ntEl('ntDnsPrimary').value||'').trim(), s=(ntEl('ntDnsSecondary').value||'').trim();
+      if(!adp){ ntSetStatus('ntNetworkStatus','请先点击选择网卡',true); return; }
       if(!p){ ntSetStatus('ntNetworkStatus', '请输入首选 DNS', true); return; }
-      window.setAdapterDns(adp, p, s).then(function(r){ ntSetStatus('ntNetworkStatus', (r&&(r.message||r.msg||r.error||r.err))||((r&&r.ok)?'DNS 已应用':'应用失败'), !(r&&r.ok)); if(r&&r.ok) ntLoadNetwork(); }).catch(function(){ ntSetStatus('ntNetworkStatus', 'DNS 设置请求失败', true); });
+      window.setAdapterDns(adp, p, s).then(function(r){ ntSetStatus('ntNetworkStatus', (r&&(r.message||r.msg||r.error||r.err))||((r&&r.ok)?('已把 DNS 应用到 '+adp):'应用失败'), !(r&&r.ok)); if(r&&r.ok) ntLoadNetwork(); }).catch(function(){ ntSetStatus('ntNetworkStatus', 'DNS 设置请求失败', true); });
     });
     if(ntEl('ntDnsDhcp')) ntEl('ntDnsDhcp').addEventListener('click',function(){
       if(typeof window.setAdapterDnsDhcp!=='function') return;
-      window.setAdapterDnsDhcp(ntEl('ntAdapterSelect').value).then(function(r){ ntSetStatus('ntNetworkStatus', (r&&(r.message||r.msg||r.error||r.err))||((r&&r.ok)?'已恢复自动获取 DNS':'恢复失败'), !(r&&r.ok)); if(r&&r.ok) ntLoadNetwork(); }).catch(function(){ ntSetStatus('ntNetworkStatus', '恢复 DHCP DNS 请求失败', true); });
+      var adp=ntAdSel||ntEl('ntAdapterSelect').value;
+      if(!adp){ ntSetStatus('ntNetworkStatus','请先点击选择网卡',true); return; }
+      window.setAdapterDnsDhcp(adp).then(function(r){ ntSetStatus('ntNetworkStatus', (r&&(r.message||r.msg||r.error||r.err))||((r&&r.ok)?'已恢复自动获取 DNS':'恢复失败'), !(r&&r.ok)); if(r&&r.ok) ntLoadNetwork(); }).catch(function(){ ntSetStatus('ntNetworkStatus', '恢复 DHCP DNS 请求失败', true); });
     });
     if(ntEl('pmStartupBtn')) ntEl('pmStartupBtn').addEventListener('click',function(){ var ov=ntEl('startupOverlay'); if(ov){ suSelectSource('all'); ov.classList.add('show'); suLoad(); } });
     if(ntEl('startupClose')) ntEl('startupClose').addEventListener('click',function(){ var ov=ntEl('startupOverlay'); if(ov) ov.classList.remove('show'); });
