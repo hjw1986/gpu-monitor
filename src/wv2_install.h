@@ -1,6 +1,6 @@
 #pragma once
 #include <windows.h>
-
+#include <shlobj.h>
 // Returns true if Microsoft Edge WebView2 Runtime is installed.
 bool isWebView2Installed();
 
