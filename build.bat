@@ -24,7 +24,7 @@ if errorlevel 1 (
 if not exist build\obj mkdir build\obj
 
 set "CXXFLAGS=-std=c++17 -Os -ffunction-sections -fdata-sections -D_WIN32_DCOM -D_WIN32_WINNT=0x0600"
-set "LDFLAGS=-mwindows -s -Wl,--gc-sections -static -static-libgcc -static-libstdc++ -ldxgi -lpdh -ldwmapi -lole32 -loleaut32 -ltaskschd -lshell32 -luser32 -lgdi32 -ladvapi32 -lurlmon -lwinhttp -lgdiplus -lpsapi -luuid -lws2_32 -liphlpapi -ldnsapi"
+set "LDFLAGS=-mwindows -s -Wl,--gc-sections -static -static-libgcc -static-libstdc++ -ldxgi -lpdh -ldwmapi -lole32 -loleaut32 -ltaskschd -lshell32 -luser32 -lgdi32 -ladvapi32 -lurlmon -lwininet -lwinhttp -lgdiplus -lpsapi -luuid -lws2_32 -liphlpapi -ldnsapi"
 
 echo [1/3] 编译资源文件...
 windres res/resource.rc -O coff -o build/resource.res
