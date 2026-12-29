@@ -58,6 +58,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if (-not (Test-Path "gpumon.exe")) {
+            Write-Error "gpumon.exe not found"
+            exit 1
+          }
           $date = (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd')
           $tag = "v$date.$env:GITHUB_RUN_NUMBER"
           gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
