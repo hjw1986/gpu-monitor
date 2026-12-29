@@ -17,3 +17,5 @@ std::string startupAddJson(const std::string& name, const std::string& command);
 std::string startupRemoveJson(const std::string& id, const std::string& source, const std::string& scope);
 std::string startupSetStateJson(const std::string& id, const std::string& source, const std::string& scope, bool enabled);
 std::string setDnsDhcpJson(const std::string& adapter);
+std::string setAdapterStateJson(const std::string& adapter, bool enable);
+std::string renewAdapterIpJson(const std::string& adapter);
