@@ -3473,7 +3473,7 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
       var pane=ntEl(map[target]||'ntPaneDns'); if(pane) pane.classList.add('show');
       if(target==='hosts') ntLoadHosts();
       if(target==='network') ntLoadNetwork();
-      if(target==='scan') ntPollScanStatus();
+      if(target==='scan'){ ntFillScanAdapter(); ntPollScanStatus(); }
     }
     function ntOpenPingForIp(ip){
       if(!ip || typeof openNdModal!=='function' || typeof setPingSectionVisible!=='function' || typeof addPingHosts!=='function'){
@@ -3564,6 +3564,7 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
         if(!r || !r.ok){ ntSetStatus('ntNetworkStatus', (r&&(r.error||r.err))||'读取网卡失败', true); return; }
         var items=r.items||[];
         ntAdCache=items;
+        ntFillScanAdapter();
         var prev=ntAdSel||sel.value;
         sel.innerHTML=items.map(function(it){ return '<option value="'+ntEsc(it.name)+'">'+ntEsc(it.name+' ('+(it.ip||'无IP')+(it.admin_up===false?' · 已禁用':'')+')')+'</option>'; }).join('');
         if(!ntAdFind(prev)){
@@ -3586,9 +3587,16 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
       var fill=function(items){
         var prev=sa.value;
         sa.innerHTML='<option value="">自动（默认路由网卡）</option>'+items.map(function(it){
-          return '<option value="'+ntEsc(it.name)+'">'+ntEsc(it.name+(it.ip?'（'+it.ip+'）':'（无 IPv4）')+(it.admin_up===false?' · 已禁用':''))+'</option>';
+          var pre=(typeof it.prefix==='number'&&it.prefix>=0)?('/'+it.prefix):'';
+          return '<option value="'+ntEsc(it.name)+'">'+ntEsc(it.name+(it.ip?'（'+it.ip+pre+'）':'（无 IPv4）')+(it.admin_up===false?' · 已禁用':''))+'</option>';
         }).join('');
-        if(prev && sa.querySelector('option[value="'+prev.replace(/"/g,'\\"')+'"]')) sa.value=prev;
+        if(prev && sa.querySelector('option[value="'+prev.replace(/"/g,'\\"')+'"]')){
+          sa.value=prev;
+        } else {
+          // 优先自动选中已连接且子网可扫描（prefix >= 16）的网卡，避开 Radmin VPN 这类 /8 虚拟网卡
+          var lan=items.filter(function(it){ return it.connected && it.admin_up!==false && it.ip && it.prefix>=16 && it.prefix<=30; })[0];
+          if(lan) sa.value=lan.name;
+        }
       };
       if(ntAdCache.length){ fill(ntAdCache.filter(function(it){return it.ip;})); return; }
       if(typeof window.getNetworkAdapters!=='function') return;
@@ -3731,6 +3739,8 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
           ntStopCountdown(); ntStopFallbackProgress(); ntSetScanControlsRunning(false);
           ntSetStatus('ntScanStatus', (r&&(r.error||r.err))||'扫描失败', true);
           ntUpdateScanProgress(0, 0, '', false);
+          ntScanListSig='';
+          ntRenderScanList([], 0, 0, false, '', ntScanFilter);
           return;
         }
         ntHandleScanPush(r);
