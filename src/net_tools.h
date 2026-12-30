@@ -19,3 +19,4 @@ std::string startupSetStateJson(const std::string& id, const std::string& source
 std::string setDnsDhcpJson(const std::string& adapter);
 std::string setAdapterStateJson(const std::string& adapter, bool enable);
 std::string renewAdapterIpJson(const std::string& adapter);
+std::string resolveHostIpJson(const std::string& host);
