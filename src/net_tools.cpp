@@ -1123,7 +1123,6 @@ std::string classifyScanDevice(const std::string& ip, const std::string& gateway
                                const LanProbeInfo* probe, bool allowPortProbe,
                                std::string* outVendor) {
   if (outVendor) outVendor->clear();
-  if (!gateway.empty() && ip == gateway) return "路由器";
 
   std::string name = toLowerAscii(hostname);
   std::string svc;
@@ -1205,6 +1204,7 @@ std::string classifyScanDevice(const std::string& ip, const std::string& gateway
       return "电脑/服务器";
   }
 
+  if (!gateway.empty() && ip == gateway) return "路由器";
   int last = ipv4LastOctet(ip);
   if (last == 1 || last == 254) return "路由器";
   if (isRandomizedMac(mac)) return "手机";
@@ -1600,7 +1600,6 @@ void runScanTargetsWorker(const std::vector<std::string>& targets, const std::st
                                  sanitizeDeviceLabel(probe.ssdpFriendlyName).empty() &&
                                  sanitizeDeviceLabel(probe.netbiosName).empty()));
           deviceType = classifyScanDevice(targetIp, gateway, hostname, mac, &probe, needPortProbe, &vendor);
-          if (isGateway && deviceType == "未知") deviceType = "路由器";
 
           NamePick picked = pickBestDeviceName(hostname, probe, vendor, deviceType);
           deviceName = picked.name;
