@@ -8,6 +8,7 @@
 #include <winreg.h>
 #include <shlobj.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -1200,14 +1201,18 @@ std::string classifyScanDevice(const std::string& ip, const std::string& gateway
       return "打印机";
     if (tcpPortOpen(ip, 62078, kPortMs) || tcpPortOpen(ip, 5555, kPortMs))
       return "手机";
-    if (tcpPortOpen(ip, 445, kPortMs) || tcpPortOpen(ip, 3389, kPortMs) || tcpPortOpen(ip, 22, kPortMs))
+    if (tcpPortOpen(ip, 445, kPortMs) || tcpPortOpen(ip, 3389, kPortMs) ||
+        tcpPortOpen(ip, 135, kPortMs) || tcpPortOpen(ip, 139, kPortMs) ||
+        tcpPortOpen(ip, 22, kPortMs))
       return "电脑/服务器";
   }
 
   if (!gateway.empty() && ip == gateway) return "路由器";
   int last = ipv4LastOctet(ip);
   if (last == 1 || last == 254) return "路由器";
-  if (isRandomizedMac(mac)) return "手机";
+  // 仅靠随机/本地管理 MAC（0x02 位）不能断定是手机（Windows 网卡、虚拟机、公司 PC 也会置位），
+  // 若前面有 NetBIOS 主机名响应则优先归为电脑/服务器，否则返回未知。
+  if (probe && !sanitizeDeviceLabel(probe->netbiosName).empty()) return "电脑/服务器";
   return "未知";
 }
 
@@ -1972,6 +1977,7 @@ std::string scanTargetsJson(const std::string& targetsSpec) {
     std::string tok = trimAscii(scanSpec.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos));
     if (!tok.empty()) {
       size_t dash = tok.find('-');
+      size_t slash = tok.find('/');
       if (dash != std::string::npos) {
         std::string a = trimAscii(tok.substr(0, dash));
         std::string b = trimAscii(tok.substr(dash + 1));
@@ -1979,6 +1985,22 @@ std::string scanTargetsJson(const std::string& targetsSpec) {
         uint32_t endIp = isValidIpv4(b) ? ipv4ToHostOrder(b) : ((startIp & 0xFFFFFF00u) | static_cast<uint32_t>(std::strtoul(b.c_str(), nullptr, 10)));
         if (startIp && endIp >= startIp && (endIp - startIp) <= 65533) {
           for (uint32_t v = startIp; v <= endIp; ++v) targets.push_back(hostOrderToIpv4(v));
+        }
+      } else if (slash != std::string::npos) {
+        std::string ipPart = trimAscii(tok.substr(0, slash));
+        std::string prePart = trimAscii(tok.substr(slash + 1));
+        char* endPtr = nullptr;
+        unsigned long prefix = std::strtoul(prePart.c_str(), &endPtr, 10);
+        uint32_t baseIp = ipv4ToHostOrder(ipPart);
+        if (baseIp && endPtr && *endPtr == '\0' && prefix >= 16 && prefix <= 32) {
+          uint32_t mask = (prefix == 32) ? 0xFFFFFFFFu : (0xFFFFFFFFu << (32 - prefix));
+          uint32_t network = baseIp & mask;
+          uint32_t broadcast = network | (~mask);
+          uint32_t first = (prefix <= 30) ? (network + 1) : network;
+          uint32_t last = (prefix <= 30) ? (broadcast - 1) : broadcast;
+          if (last >= first && (last - first) <= 65533) {
+            for (uint32_t v = first; v <= last; ++v) targets.push_back(hostOrderToIpv4(v));
+          }
         }
       } else if (isValidIpv4(tok)) {
         targets.push_back(tok);
@@ -2417,4 +2439,458 @@ std::string renewAdapterIpJson(const std::string& adapter) {
     return "{\"ok\":false,\"error\":\"" + jsonEscape(err) + "（静态配置的网卡无法更新，操作需要管理员权限）\"}";
   }
   return "{\"ok\":true,\"message\":\"已向 DHCP 服务器重新申请 IP 地址\"}";
+}
+
+// ============================================================
+// 新增工具箱后端实现：端口占用 / TCP 端口扫描 / ARP 表 / WOL / 网络急救 / Wi-Fi 密码
+// ============================================================
+
+static std::string wellKnownPortService(unsigned short port) {
+  switch (port) {
+    case 21: return "FTP";
+    case 22: return "SSH";
+    case 23: return "Telnet";
+    case 25: return "SMTP";
+    case 53: return "DNS";
+    case 80: return "HTTP";
+    case 110: return "POP3";
+    case 123: return "NTP";
+    case 135: return "RPC";
+    case 137: return "NetBIOS-NS";
+    case 139: return "NetBIOS-SSN";
+    case 143: return "IMAP";
+    case 443: return "HTTPS";
+    case 445: return "SMB";
+    case 554: return "RTSP";
+    case 631: return "IPP/打印";
+    case 1433: return "MSSQL";
+    case 3000: return "Dev/Node";
+    case 3306: return "MySQL";
+    case 3389: return "RDP";
+    case 5000: return "HTTP-Alt";
+    case 5173: return "Vite";
+    case 5432: return "PostgreSQL";
+    case 5900: return "VNC";
+    case 6379: return "Redis";
+    case 8000: return "HTTP-8000";
+    case 8080: return "HTTP-Proxy";
+    case 8443: return "HTTPS-Alt";
+    case 8888: return "HTTP-8888";
+    case 9000: return "HTTP-9000";
+    case 9100: return "JetDirect";
+    case 27017: return "MongoDB";
+    default: return "";
+  }
+}
+
+static std::map<DWORD, std::string> buildProcessNameMap() {
+  std::map<DWORD, std::string> mp;
+  HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (hSnap == INVALID_HANDLE_VALUE) return mp;
+  PROCESSENTRY32W pe{};
+  pe.dwSize = sizeof(pe);
+  if (Process32FirstW(hSnap, &pe)) {
+    do {
+      mp[pe.th32ProcessID] = wideToUtf8(pe.szExeFile);
+    } while (Process32NextW(hSnap, &pe));
+  }
+  CloseHandle(hSnap);
+  return mp;
+}
+
+static std::string tcpStateLabel(DWORD st) {
+  switch (st) {
+    case MIB_TCP_STATE_LISTEN: return "LISTENING";
+    case MIB_TCP_STATE_ESTAB: return "ESTABLISHED";
+    case MIB_TCP_STATE_SYN_SENT: return "SYN_SENT";
+    case MIB_TCP_STATE_SYN_RCVD: return "SYN_RCVD";
+    case MIB_TCP_STATE_FIN_WAIT1: return "FIN_WAIT1";
+    case MIB_TCP_STATE_FIN_WAIT2: return "FIN_WAIT2";
+    case MIB_TCP_STATE_CLOSE_WAIT: return "CLOSE_WAIT";
+    case MIB_TCP_STATE_CLOSING: return "CLOSING";
+    case MIB_TCP_STATE_LAST_ACK: return "LAST_ACK";
+    case MIB_TCP_STATE_TIME_WAIT: return "TIME_WAIT";
+    case MIB_TCP_STATE_CLOSED: return "CLOSED";
+    default: return "OTHER";
+  }
+}
+
+std::string listListeningPortsJson(const std::string& filter) {
+  const std::string q = toLowerAscii(trimAscii(filter));
+  auto procMap = buildProcessNameMap();
+  struct PortEntry {
+    std::string proto;
+    std::string ip;
+    unsigned short port = 0;
+    std::string state;
+    DWORD pid = 0;
+    std::string name;
+  };
+  std::vector<PortEntry> rows;
+
+  // TCP 监听端口
+  DWORD tcpSize = 0;
+  GetExtendedTcpTable(nullptr, &tcpSize, TRUE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+  if (tcpSize > 0) {
+    std::vector<unsigned char> buf(tcpSize);
+    if (GetExtendedTcpTable(buf.data(), &tcpSize, TRUE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0) == NO_ERROR) {
+      auto* tbl = reinterpret_cast<MIB_TCPTABLE_OWNER_PID*>(buf.data());
+      for (DWORD i = 0; i < tbl->dwNumEntries; ++i) {
+        const auto& r = tbl->table[i];
+        IN_ADDR addr{};
+        addr.S_un.S_addr = r.dwLocalAddr;
+        char ipBuf[INET_ADDRSTRLEN]{};
+        InetNtopA(AF_INET, &addr, ipBuf, sizeof(ipBuf));
+        unsigned short port = ntohs(static_cast<u_short>(r.dwLocalPort));
+        std::string pname = procMap.count(r.dwOwningPid) ? procMap[r.dwOwningPid] : "";
+        rows.push_back({"TCP", ipBuf, port, tcpStateLabel(r.dwState), r.dwOwningPid, pname});
+      }
+    }
+  }
+
+  // UDP 端口
+  DWORD udpSize = 0;
+  GetExtendedUdpTable(nullptr, &udpSize, TRUE, AF_INET, UDP_TABLE_OWNER_PID, 0);
+  if (udpSize > 0) {
+    std::vector<unsigned char> buf(udpSize);
+    if (GetExtendedUdpTable(buf.data(), &udpSize, TRUE, AF_INET, UDP_TABLE_OWNER_PID, 0) == NO_ERROR) {
+      auto* tbl = reinterpret_cast<MIB_UDPTABLE_OWNER_PID*>(buf.data());
+      for (DWORD i = 0; i < tbl->dwNumEntries; ++i) {
+        const auto& r = tbl->table[i];
+        IN_ADDR addr{};
+        addr.S_un.S_addr = r.dwLocalAddr;
+        char ipBuf[INET_ADDRSTRLEN]{};
+        InetNtopA(AF_INET, &addr, ipBuf, sizeof(ipBuf));
+        unsigned short port = ntohs(static_cast<u_short>(r.dwLocalPort));
+        std::string pname = procMap.count(r.dwOwningPid) ? procMap[r.dwOwningPid] : "";
+        rows.push_back({"UDP", ipBuf, port, "UDP", r.dwOwningPid, pname});
+      }
+    }
+  }
+
+  std::sort(rows.begin(), rows.end(), [](const PortEntry& a, const PortEntry& b) {
+    if (a.port != b.port) return a.port < b.port;
+    return a.proto < b.proto;
+  });
+
+  std::string json = "{\"ok\":true,\"items\":[";
+  bool first = true;
+  for (const auto& it : rows) {
+    if (!q.empty()) {
+      std::string hay = toLowerAscii(it.proto + " " + it.ip + ":" + std::to_string(it.port) + " " +
+                                     std::to_string(it.pid) + " " + it.name + " " + wellKnownPortService(it.port));
+      if (hay.find(q) == std::string::npos) continue;
+    }
+    if (!first) json += ",";
+    first = false;
+    json += "{\"proto\":\"" + jsonEscape(it.proto) +
+            "\",\"ip\":\"" + jsonEscape(it.ip) +
+            "\",\"port\":" + std::to_string(it.port) +
+            ",\"state\":\"" + jsonEscape(it.state) +
+            "\",\"pid\":" + std::to_string(it.pid) +
+            ",\"name\":\"" + jsonEscape(it.name) +
+            "\",\"service\":\"" + jsonEscape(wellKnownPortService(it.port)) + "\"}";
+  }
+  json += "]}";
+  return json;
+}
+
+std::string scanTcpPortsJson(const std::string& host, const std::string& portsSpec) {
+  std::string target = trimAscii(host);
+  if (target.empty()) return "{\"ok\":false,\"error\":\"请输入目标 IP 或域名\"}";
+  std::string ip = isValidIpv4(target) ? target : resolveHostnameIpv4(target);
+  if (ip.empty()) return "{\"ok\":false,\"error\":\"无法解析目标地址：" + jsonEscape(target) + "\"}";
+
+  std::string spec = trimAscii(portsSpec);
+  if (spec.empty()) spec = "21,22,23,53,80,135,139,443,445,1433,3306,3389,5432,5900,6379,8000,8080,8443,27017";
+
+  std::vector<unsigned short> ports;
+  size_t pos = 0;
+  while (pos < spec.size() && ports.size() < 256) {
+    size_t sep = spec.find_first_of(",; \t\r\n", pos);
+    std::string tok = trimAscii(spec.substr(pos, sep == std::string::npos ? std::string::npos : sep - pos));
+    if (!tok.empty()) {
+      size_t dash = tok.find('-');
+      if (dash != std::string::npos) {
+        long a = std::strtol(trimAscii(tok.substr(0, dash)).c_str(), nullptr, 10);
+        long b = std::strtol(trimAscii(tok.substr(dash + 1)).c_str(), nullptr, 10);
+        if (a >= 1 && b >= a && b <= 65535) {
+          for (long p = a; p <= b && ports.size() < 256; ++p) ports.push_back(static_cast<unsigned short>(p));
+        }
+      } else {
+        long p = std::strtol(tok.c_str(), nullptr, 10);
+        if (p >= 1 && p <= 65535) ports.push_back(static_cast<unsigned short>(p));
+      }
+    }
+    if (sep == std::string::npos) break;
+    pos = sep + 1;
+  }
+  std::sort(ports.begin(), ports.end());
+  ports.erase(std::unique(ports.begin(), ports.end()), ports.end());
+  if (ports.empty()) return "{\"ok\":false,\"error\":\"请输入有效的端口号或范围（1-65535）\"}";
+
+  struct PortScanRes { unsigned short port = 0; bool open = false; int rttMs = -1; };
+  std::vector<PortScanRes> results(ports.size());
+  std::atomic<size_t> idx{0};
+  unsigned int threads = (std::min)(static_cast<unsigned int>(ports.size()), 32u);
+  if (threads == 0) threads = 1;
+
+  IN_ADDR addr{};
+  InetPtonA(AF_INET, ip.c_str(), &addr);
+
+  std::vector<std::thread> pool;
+  pool.reserve(threads);
+  for (unsigned int t = 0; t < threads; ++t) {
+    pool.emplace_back([&]() {
+      while (true) {
+        size_t i = idx.fetch_add(1);
+        if (i >= ports.size()) break;
+        unsigned short port = ports[i];
+        bool open = false;
+        int rtt = -1;
+        SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (sock != INVALID_SOCKET) {
+          u_long nb = 1;
+          ioctlsocket(sock, FIONBIO, &nb);
+          sockaddr_in dst{};
+          dst.sin_family = AF_INET;
+          dst.sin_port = htons(port);
+          dst.sin_addr = addr;
+          ULONGLONG t0 = GetTickCount64();
+          int rc = connect(sock, reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
+          if (rc == 0) {
+            open = true;
+            rtt = static_cast<int>(GetTickCount64() - t0);
+          } else if (WSAGetLastError() == WSAEWOULDBLOCK || WSAGetLastError() == WSAEINPROGRESS) {
+            fd_set wfds;
+            FD_ZERO(&wfds);
+            FD_SET(sock, &wfds);
+            timeval tv{};
+            tv.tv_sec = 0;
+            tv.tv_usec = 260000;
+            if (select(0, nullptr, &wfds, nullptr, &tv) > 0) {
+              int err = 0;
+              int len = sizeof(err);
+              if (getsockopt(sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len) == 0 && err == 0) {
+                open = true;
+                rtt = static_cast<int>(GetTickCount64() - t0);
+              }
+            }
+          }
+          closesocket(sock);
+        }
+        results[i] = {port, open, rtt};
+      }
+    });
+  }
+  for (auto& th : pool) th.join();
+
+  int openCnt = 0;
+  std::string json = "{\"ok\":true,\"host\":\"" + jsonEscape(target) + "\",\"ip\":\"" + jsonEscape(ip) +
+                     "\",\"total\":" + std::to_string(results.size()) + ",\"items\":[";
+  for (size_t i = 0; i < results.size(); ++i) {
+    if (i) json += ",";
+    const auto& r = results[i];
+    if (r.open) ++openCnt;
+    json += "{\"port\":" + std::to_string(r.port) +
+            ",\"open\":" + (r.open ? "true" : "false") +
+            ",\"rtt_ms\":" + std::to_string(r.rttMs) +
+            ",\"service\":\"" + jsonEscape(wellKnownPortService(r.port)) + "\"}";
+  }
+  json += "],\"open\":" + std::to_string(openCnt) + "}";
+  return json;
+}
+
+std::string listArpTableJson() {
+  ULONG sz = 0;
+  GetIpNetTable(nullptr, &sz, TRUE);
+  if (sz == 0) return "{\"ok\":true,\"items\":[]}";
+  std::vector<unsigned char> buf(sz);
+  auto* tbl = reinterpret_cast<MIB_IPNETTABLE*>(buf.data());
+  if (GetIpNetTable(tbl, &sz, TRUE) != NO_ERROR) {
+    return "{\"ok\":false,\"error\":\"读取系统 ARP 缓存表失败\"}";
+  }
+
+  std::string json = "{\"ok\":true,\"items\":[";
+  bool first = true;
+  for (DWORD i = 0; i < tbl->dwNumEntries; ++i) {
+    const auto& row = tbl->table[i];
+    if (row.dwPhysAddrLen != 6) continue;
+    bool allZero = true;
+    for (int k = 0; k < 6; ++k) if (row.bPhysAddr[k] != 0) allZero = false;
+    if (allZero) continue;
+    IN_ADDR addr{};
+    addr.S_un.S_addr = row.dwAddr;
+    char ipBuf[INET_ADDRSTRLEN]{};
+    InetNtopA(AF_INET, &addr, ipBuf, sizeof(ipBuf));
+    char macBuf[18]{};
+    std::snprintf(macBuf, sizeof(macBuf), "%02X:%02X:%02X:%02X:%02X:%02X",
+                  row.bPhysAddr[0], row.bPhysAddr[1], row.bPhysAddr[2],
+                  row.bPhysAddr[3], row.bPhysAddr[4], row.bPhysAddr[5]);
+    const char* tStr = (row.dwType == 4) ? "静态" : (row.dwType == 3 ? "动态" : (row.dwType == 2 ? "无效" : "其他"));
+    std::string vendor = lookupOui(macOui(macBuf)).first;
+    if (!first) json += ",";
+    first = false;
+    json += "{\"ip\":\"" + jsonEscape(ipBuf) +
+            "\",\"mac\":\"" + jsonEscape(macBuf) +
+            "\",\"type\":\"" + jsonEscape(tStr) +
+            "\",\"vendor\":\"" + jsonEscape(vendor) + "\"}";
+  }
+  json += "]}";
+  return json;
+}
+
+std::string clearArpCacheJson() {
+  std::string outText;
+  DWORD exitCode = 1;
+  bool ok = runCmdCaptureUtf8(L"arp -d *", &outText, 10000, &exitCode);
+  if (!ok) {
+    std::string err = trimAscii(outText);
+    if (err.empty()) err = "清理 ARP 缓存失败（需要管理员权限）";
+    return "{\"ok\":false,\"error\":\"" + jsonEscape(err) + "\"}";
+  }
+  return "{\"ok\":true,\"message\":\"已清理本机 ARP 缓存表\"}";
+}
+
+std::string sendWolMagicPacketJson(const std::string& mac, const std::string& broadcastIp, int port) {
+  std::string hex;
+  for (char c : mac) {
+    if (std::isxdigit(static_cast<unsigned char>(c))) {
+      hex.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+    }
+  }
+  if (hex.size() != 12) return "{\"ok\":false,\"error\":\"MAC 地址格式无效（需要 12 位十六进制字符）\"}";
+
+  unsigned char macBytes[6]{};
+  for (int i = 0; i < 6; ++i) {
+    unsigned int v = 0;
+    std::sscanf(hex.c_str() + i * 2, "%2x", &v);
+    macBytes[i] = static_cast<unsigned char>(v);
+  }
+  std::string bcast = trimAscii(broadcastIp);
+  if (bcast.empty()) bcast = "255.255.255.255";
+  if (!isValidIpv4(bcast)) return "{\"ok\":false,\"error\":\"广播地址格式无效\"}";
+  if (port < 1 || port > 65535) port = 9;
+
+  unsigned char pkt[102]{};
+  for (int i = 0; i < 6; ++i) pkt[i] = 0xFF;
+  for (int r = 0; r < 16; ++r) std::memcpy(pkt + 6 + r * 6, macBytes, 6);
+
+  SOCKET sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (sock == INVALID_SOCKET) return "{\"ok\":false,\"error\":\"无法创建 UDP 套接字\"}";
+  BOOL on = TRUE;
+  setsockopt(sock, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&on), sizeof(on));
+  sockaddr_in dst{};
+  dst.sin_family = AF_INET;
+  dst.sin_port = htons(static_cast<u_short>(port));
+  InetPtonA(AF_INET, bcast.c_str(), &dst.sin_addr);
+
+  int sent = sendto(sock, reinterpret_cast<const char*>(pkt), sizeof(pkt), 0,
+                    reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
+  closesocket(sock);
+  if (sent != static_cast<int>(sizeof(pkt))) {
+    return "{\"ok\":false,\"error\":\"发送 Magic Packet 失败\"}";
+  }
+  char fmtMac[18]{};
+  std::snprintf(fmtMac, sizeof(fmtMac), "%02X:%02X:%02X:%02X:%02X:%02X",
+                macBytes[0], macBytes[1], macBytes[2], macBytes[3], macBytes[4], macBytes[5]);
+  return "{\"ok\":true,\"message\":\"已发送 Magic Packet 唤醒包到 " + std::string(fmtMac) +
+         "（" + jsonEscape(bcast) + ":" + std::to_string(port) + "）\"}";
+}
+
+std::string resetNetworkStackJson(const std::string& mode) {
+  std::string m = toLowerAscii(trimAscii(mode));
+  std::string outAll;
+  bool anyFail = false;
+
+  if (m == "winsock" || m == "all") {
+    std::string t;
+    if (!runCmdCaptureUtf8(L"netsh winsock reset", &t, 20000)) anyFail = true;
+    outAll += "Winsock: " + (trimAscii(t).empty() ? "完成" : trimAscii(t)) + "\n";
+  }
+  if (m == "ip" || m == "all") {
+    std::string t;
+    if (!runCmdCaptureUtf8(L"netsh int ip reset", &t, 20000)) anyFail = true;
+    outAll += "TCP/IP: " + (trimAscii(t).empty() ? "完成" : trimAscii(t)) + "\n";
+  }
+  if (m == "dns" || m == "all") {
+    flushDnsJson();
+    outAll += "DNS 缓存: 已刷新\n";
+  }
+  if (m == "arp" || m == "all") {
+    std::string t;
+    runCmdCaptureUtf8(L"arp -d *", &t, 10000);
+    outAll += "ARP 缓存: 已尝试清理\n";
+  }
+  if (anyFail) {
+    return "{\"ok\":false,\"error\":\"" + jsonEscape(trimAscii(outAll) + "（部分操作需要管理员权限）") + "\"}";
+  }
+  std::string note = (m == "winsock" || m == "ip" || m == "all") ? "建议重启电脑以完全生效。" : "";
+  return "{\"ok\":true,\"message\":\"" + jsonEscape(trimAscii(outAll) + (note.empty() ? "" : ("\n" + note))) + "\"}";
+}
+
+std::string listWifiProfilesJson() {
+  std::string listOut;
+  DWORD exitCode = 1;
+  bool ok = runCmdCaptureUtf8(L"netsh wlan show profiles", &listOut, 12000, &exitCode);
+  if (!ok || listOut.empty()) {
+    return "{\"ok\":true,\"items\":[],\"note\":\"未检测到无线网卡或暂无已保存的 Wi-Fi 配置\"}";
+  }
+
+  std::vector<std::string> ssids;
+  for (const auto& raw : splitLines(listOut)) {
+    std::string line = trimAscii(raw);
+    if (line.find("All User Profile") != std::string::npos ||
+        line.find("User Profile") != std::string::npos ||
+        line.find("所有用户配置文件") != std::string::npos ||
+        line.find("用户配置文件") != std::string::npos) {
+      size_t col = line.find(':');
+      if (col == std::string::npos) col = line.find("：");
+      if (col != std::string::npos) {
+        std::string name = trimAscii(line.substr(col + (line[col] == ':' ? 1 : 3)));
+        if (!name.empty() && std::find(ssids.begin(), ssids.end(), name) == ssids.end()) {
+          ssids.push_back(name);
+        }
+      }
+    }
+  }
+  if (ssids.empty()) {
+    return "{\"ok\":true,\"items\":[],\"note\":\"当前没有已保存的 Wi-Fi 网络\"}";
+  }
+
+  auto extractVal = [](const std::string& line) -> std::string {
+    size_t col = line.find(':');
+    if (col == std::string::npos) {
+      size_t c2 = line.find("：");
+      if (c2 == std::string::npos) return {};
+      return trimAscii(line.substr(c2 + 3));
+    }
+    return trimAscii(line.substr(col + 1));
+  };
+
+  std::string json = "{\"ok\":true,\"items\":[";
+  bool first = true;
+  size_t limit = (std::min)(ssids.size(), static_cast<size_t>(30));
+  for (size_t i = 0; i < limit; ++i) {
+    const std::string& ssid = ssids[i];
+    std::wstring cmd = L"netsh wlan show profile name=\"" + utf8ToWide(ssid) + L"\" key=clear";
+    std::string detail;
+    runCmdCaptureUtf8(cmd, &detail, 8000);
+    std::string auth, pwd;
+    for (const auto& raw : splitLines(detail)) {
+      std::string line = trimAscii(raw);
+      if (auth.empty() && (line.find("Authentication") != std::string::npos || line.find("身份验证") != std::string::npos)) {
+        auth = extractVal(line);
+      } else if (pwd.empty() && (line.find("Key Content") != std::string::npos || line.find("关键内容") != std::string::npos)) {
+        pwd = extractVal(line);
+      }
+    }
+    if (!first) json += ",";
+    first = false;
+    json += "{\"ssid\":\"" + jsonEscape(ssid) +
+            "\",\"auth\":\"" + jsonEscape(auth) +
+            "\",\"password\":\"" + jsonEscape(pwd) + "\"}";
+  }
+  json += "]}";
+  return json;
 }

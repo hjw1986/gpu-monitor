@@ -8,6 +8,13 @@
 
 std::string setAdapterStateJson(const std::string& adapter, bool enable);
 std::string renewAdapterIpJson(const std::string& adapter);
+std::string listListeningPortsJson(const std::string& filter);
+std::string scanTcpPortsJson(const std::string& host, const std::string& portsSpec);
+std::string listArpTableJson();
+std::string clearArpCacheJson();
+std::string sendWolMagicPacketJson(const std::string& mac, const std::string& broadcastIp, int port);
+std::string resetNetworkStackJson(const std::string& mode);
+std::string listWifiProfilesJson();
 
 #include <dwmapi.h>
 #include <shlobj.h>
@@ -880,6 +887,80 @@ static void handleRpcMessage(const std::string& msg) {
                 if (!PostMessageW(g_hwnd, WM_APP_RPC_DONE, 0, reinterpret_cast<LPARAM>(res))) delete res;
             }
         }).detach();
+    } else if (fn == "listListeningPorts") {
+        std::string filter = extractRpcArgString(args);
+        std::thread([id, filter]() {
+            std::string json = listListeningPortsJson(filter);
+            if (g_hwnd && IsWindow(g_hwnd)) {
+                auto* res = new PendingRpcResult{id, std::move(json)};
+                if (!PostMessageW(g_hwnd, WM_APP_RPC_DONE, 0, reinterpret_cast<LPARAM>(res))) delete res;
+            }
+        }).detach();
+    } else if (fn == "scanTcpPorts") {
+        std::vector<std::string> v = parseArgsJsonArray(args);
+        std::string host = v.size() >= 1 ? v[0] : "";
+        std::string portsSpec = v.size() >= 2 ? v[1] : "";
+        if (host.empty()) {
+            resolveRpc(id, "{\"ok\":false,\"error\":\"请输入目标主机或 IP\"}");
+        } else {
+            std::thread([id, host, portsSpec]() {
+                std::string json = scanTcpPortsJson(host, portsSpec);
+                if (g_hwnd && IsWindow(g_hwnd)) {
+                    auto* res = new PendingRpcResult{id, std::move(json)};
+                    if (!PostMessageW(g_hwnd, WM_APP_RPC_DONE, 0, reinterpret_cast<LPARAM>(res))) delete res;
+                }
+            }).detach();
+        }
+    } else if (fn == "listArpTable") {
+        std::thread([id]() {
+            std::string json = listArpTableJson();
+            if (g_hwnd && IsWindow(g_hwnd)) {
+                auto* res = new PendingRpcResult{id, std::move(json)};
+                if (!PostMessageW(g_hwnd, WM_APP_RPC_DONE, 0, reinterpret_cast<LPARAM>(res))) delete res;
+            }
+        }).detach();
+    } else if (fn == "clearArpCache") {
+        std::thread([id]() {
+            std::string json = clearArpCacheJson();
+            if (g_hwnd && IsWindow(g_hwnd)) {
+                auto* res = new PendingRpcResult{id, std::move(json)};
+                if (!PostMessageW(g_hwnd, WM_APP_RPC_DONE, 0, reinterpret_cast<LPARAM>(res))) delete res;
+            }
+        }).detach();
+    } else if (fn == "sendWolMagicPacket") {
+        std::vector<std::string> v = parseArgsJsonArray(args);
+        std::string mac = v.size() >= 1 ? v[0] : "";
+        std::string bcast = (v.size() >= 2 && !v[1].empty()) ? v[1] : "255.255.255.255";
+        int port = (v.size() >= 3 && !v[2].empty()) ? std::atoi(v[2].c_str()) : 9;
+        if (port <= 0 || port > 65535) port = 9;
+        if (mac.empty()) {
+            resolveRpc(id, "{\"ok\":false,\"error\":\"请输入有效的 MAC 地址\"}");
+        } else {
+            std::thread([id, mac, bcast, port]() {
+                std::string json = sendWolMagicPacketJson(mac, bcast, port);
+                if (g_hwnd && IsWindow(g_hwnd)) {
+                    auto* res = new PendingRpcResult{id, std::move(json)};
+                    if (!PostMessageW(g_hwnd, WM_APP_RPC_DONE, 0, reinterpret_cast<LPARAM>(res))) delete res;
+                }
+            }).detach();
+        }
+    } else if (fn == "resetNetworkStack") {
+        std::string mode = extractRpcArgString(args);
+        std::thread([id, mode]() {
+            std::string json = resetNetworkStackJson(mode);
+            if (g_hwnd && IsWindow(g_hwnd)) {
+                auto* res = new PendingRpcResult{id, std::move(json)};
+                if (!PostMessageW(g_hwnd, WM_APP_RPC_DONE, 0, reinterpret_cast<LPARAM>(res))) delete res;
+            }
+        }).detach();
+    } else if (fn == "listWifiProfiles") {
+        std::thread([id]() {
+            std::string json = listWifiProfilesJson();
+            if (g_hwnd && IsWindow(g_hwnd)) {
+                auto* res = new PendingRpcResult{id, std::move(json)};
+                if (!PostMessageW(g_hwnd, WM_APP_RPC_DONE, 0, reinterpret_cast<LPARAM>(res))) delete res;
+            }
+        }).detach();
     } else if (fn == "resetHostsDefault") {
         resolveRpc(id, resetHostsDefaultJson());
     } else if (fn == "startupList") {
@@ -1263,7 +1344,7 @@ public:
                 L"var id=++seq;pend[id]={resolve:resolve,reject:reject};"
                 L"window.chrome.webview.postMessage(JSON.stringify({id:id,fn:fn,args:args||[]}));"
                 L"});}"
-                L"['pull','toggleExpand','toggleMaximize','toggleVramAlert','setSort','setAdapter','copyText','startDrag','showMenu','minimizeToTray','showMini','toggleAutoMini','startSpeedtest','stopSpeedtest','getSpeedtestState','refreshSpeedtestNodes','testConnectivity','startNetDiag','stopNetDiag','getNetDiagState','flushDnsCache','scanLanFreeIps','cancelLanScan','scanSubnet','scanTargets','networkScanStatus','hostsList','hostsAdd','hostsRemove','networkInfo','setDnsServers','setDnsDhcp','setAdapterState','renewAdapterIp','resetHostsDefault','startupList','startupAdd','startupRemove','startupSetState','pingHostOnce','openPingLogLocation','clearPingLogFile','getProcessConnections','killProcess','killProcessTree','openFileLocation','elevateSelf','getAnomalyLog','clearAnomalyLog','toggleAutostart','savePerfCsv','setProcessPriority','quit']"
+                L"['pull','toggleExpand','toggleMaximize','toggleVramAlert','setSort','setAdapter','copyText','startDrag','showMenu','minimizeToTray','showMini','toggleAutoMini','startSpeedtest','stopSpeedtest','getSpeedtestState','refreshSpeedtestNodes','testConnectivity','startNetDiag','stopNetDiag','getNetDiagState','flushDnsCache','scanLanFreeIps','cancelLanScan','scanSubnet','scanTargets','networkScanStatus','hostsList','hostsAdd','hostsRemove','networkInfo','setDnsServers','setDnsDhcp','setAdapterState','renewAdapterIp','listListeningPorts','scanTcpPorts','listArpTable','clearArpCache','sendWolMagicPacket','resetNetworkStack','listWifiProfiles','resetHostsDefault','startupList','startupAdd','startupRemove','startupSetState','pingHostOnce','openPingLogLocation','clearPingLogFile','getProcessConnections','killProcess','killProcessTree','openFileLocation','elevateSelf','getAnomalyLog','clearAnomalyLog','toggleAutostart','savePerfCsv','setProcessPriority','quit']"
                 L".forEach(function(fn){window[fn]=function(){return call(fn,Array.prototype.slice.call(arguments));};});"
                 L"window.startupListJson=window.startupList;"
                 L"window.startupAddJson=window.startupAdd;"
