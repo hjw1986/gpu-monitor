@@ -151,7 +151,6 @@ static void setDockTab(bool on) {
     g_webview->ExecuteScript(js.c_str(), nullptr);
 }
 
-// 暂停/恢复 WebView2 渲染
 static void setPagePaused(bool paused) {
     if (!g_webview) return;
     std::wstring js = L"window.__setPaused&&window.__setPaused(";
@@ -614,6 +613,53 @@ static std::vector<std::string> parseArgsJsonArray(const std::string& args) {
     return out;
 }
 
+static std::string urlEncodeLite(const std::string& s) {
+    static const char hex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(s.size() * 2);
+    for (unsigned char c : s) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('%');
+            out.push_back(hex[(c >> 4) & 0x0F]);
+            out.push_back(hex[c & 0x0F]);
+        }
+    }
+    return out;
+}
+
+static std::string buildScanSpecWithAdapter(const std::string& args, const std::string& defaultSpec) {
+    std::vector<std::string> v = parseArgsJsonArray(args);
+    std::string spec = (!v.empty() && !v[0].empty()) ? v[0] : defaultSpec;
+    std::string adapter = (v.size() >= 2) ? v[1] : std::string();
+    std::string sourceIp = (v.size() >= 3) ? v[2] : std::string();
+
+    if (spec.find('{') == 0) {
+        std::string targets = extractJsonString(spec, "targets");
+        std::string jAdapter = extractJsonString(spec, "adapter");
+        std::string jSourceIp = extractJsonString(spec, "source_ip");
+        if (!targets.empty()) spec = targets;
+        else spec = defaultSpec;
+        if (!jAdapter.empty()) adapter = jAdapter;
+        if (!jSourceIp.empty()) sourceIp = jSourceIp;
+    }
+
+    if (adapter.empty() && sourceIp.empty()) return spec;
+    char sep = (spec.find('?') == std::string::npos) ? '?' : '&';
+    if (!adapter.empty() && spec.find("adapter=") == std::string::npos) {
+        spec += sep;
+        spec += "adapter=" + urlEncodeLite(adapter);
+        sep = '&';
+    }
+    if (!sourceIp.empty() && spec.find("source_ip=") == std::string::npos) {
+        spec += sep;
+        spec += "source_ip=" + urlEncodeLite(sourceIp);
+    }
+    return spec;
+}
+
 static void resolveRpc(long long id, const std::string& resultJson) {
     if (!g_webview) return;
     std::string js = "window.__rpcResolve(" + std::to_string(id) + ",true," + resultJson + ")";
@@ -743,15 +789,16 @@ static void handleRpcMessage(const std::string& msg) {
     } else if (fn == "flushDnsCache") {
         resolveRpc(id, flushDnsCacheJson());
     } else if (fn == "scanSubnet") {
-        std::thread([id]() {
-            std::string json = scanLanIpsJson("auto");
+        std::string spec = buildScanSpecWithAdapter(args, "auto");
+        std::thread([id, spec]() {
+            std::string json = scanLanIpsJson(spec);
             if (g_hwnd && IsWindow(g_hwnd)) {
                 auto* res = new PendingRpcResult{id, std::move(json)};
                 if (!PostMessageW(g_hwnd, WM_APP_RPC_DONE, 0, reinterpret_cast<LPARAM>(res))) delete res;
             }
         }).detach();
     } else if (fn == "scanTargets") {
-        std::string targetSpec = extractRpcArgString(args);
+        std::string targetSpec = buildScanSpecWithAdapter(args, "auto");
         std::thread([id, targetSpec]() {
             std::string json = scanLanIpsJson(targetSpec);
             if (g_hwnd && IsWindow(g_hwnd)) {
@@ -762,12 +809,12 @@ static void handleRpcMessage(const std::string& msg) {
     } else if (fn == "networkScanStatus") {
         resolveRpc(id, networkScanStatusJson());
     } else if (fn == "scanLanFreeIps") {
-        std::string targetSpec = extractRpcArgString(args);
-        std::thread([id,targetSpec]() {
-            std::string json=scanLanIpsJson(targetSpec);
-            if(g_hwnd && IsWindow(g_hwnd)){
-                auto* res=new PendingRpcResult{id,std::move(json)};
-                if(!PostMessageW(g_hwnd,WM_APP_RPC_DONE,0,reinterpret_cast<LPARAM>(res))) delete res;
+        std::string targetSpec = buildScanSpecWithAdapter(args, "auto");
+        std::thread([id, targetSpec]() {
+            std::string json = scanLanIpsJson(targetSpec);
+            if (g_hwnd && IsWindow(g_hwnd)) {
+                auto* res = new PendingRpcResult{id, std::move(json)};
+                if (!PostMessageW(g_hwnd, WM_APP_RPC_DONE, 0, reinterpret_cast<LPARAM>(res))) delete res;
             }
         }).detach();
     } else if (fn == "cancelLanScan") {
@@ -1196,8 +1243,8 @@ public:
                 L"window.flushDnsJson=window.flushDnsCache;"
                 L"window.openPingLogFile=window.openPingLogLocation;"
                 L"window.openPingLog=window.openPingLogLocation;"
-                L"window.scanSubnetJson=function(){return window.scanLanFreeIps('auto');};"
-                L"window.scanTargetsJson=function(t){return window.scanLanFreeIps(t||'auto');};"
+                L"window.scanSubnetJson=function(adapter,sourceIp){return window.scanLanFreeIps('auto',adapter||'',sourceIp||'');};"
+                L"window.scanTargetsJson=function(t,adapter,sourceIp){return window.scanLanFreeIps(t||'auto',adapter||'',sourceIp||'');};"
                 L"window.networkScanStatusJson=window.networkScanStatus;"
                 L"})();";
             g_webview->AddScriptToExecuteOnDocumentCreated(bridge, nullptr);
