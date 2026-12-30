@@ -19,6 +19,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "iphlpapi.lib")
@@ -382,7 +383,7 @@ std::string queryHostnameForIpv4(const std::string& ip) {
   return host;
 }
 
-bool tcpPortOpen(const std::string& ip, unsigned short port, DWORD timeoutMs = 140) {
+bool tcpPortOpen(const std::string& ip, unsigned short port, DWORD timeoutMs = 85) {
   IN_ADDR addr{};
   if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return false;
   SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -659,7 +660,7 @@ std::string ipv4ReverseName(const std::string& ip) {
   return rev;
 }
 
-std::string queryMdnsHostnameForIpv4(const std::string& ip, DWORD timeoutMs = 220) {
+std::string queryMdnsHostnameForIpv4(const std::string& ip, DWORD timeoutMs = 200) {
   IN_ADDR addr{};
   if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return {};
   std::string rev = ipv4ReverseName(ip);
@@ -775,7 +776,7 @@ bool parseHttpUrl(const std::string& url, std::string& host, unsigned short& por
 }
 
 std::string httpGetText(const std::string& host, unsigned short port, const std::string& path,
-                        DWORD timeoutMs = 900) {
+                        DWORD timeoutMs = 450) {
   IN_ADDR addr{};
   if (InetPtonA(AF_INET, host.c_str(), &addr) != 1) return {};
   SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -870,7 +871,7 @@ std::map<std::string, LanProbeInfo> ssdpDiscoverAll(DWORD windowMs = 1500) {
         unsigned short port = 80;
         if (parseHttpUrl(loc, host, port, path) && host == ip) {
           ++xmlFetched;
-          std::string xml = httpGetText(host, port, path);
+          std::string xml = httpGetText(host, port, path, 450);
           if (!xml.empty()) {
             info.ssdpFriendlyName = extractXmlTag(xml, "friendlyName");
             info.ssdpModelName = extractXmlTag(xml, "modelName");
@@ -941,7 +942,7 @@ bool parseNetbiosResponse(const unsigned char* buf, size_t len, LanProbeInfo& in
   return !info.netbiosName.empty() || !info.netbiosMac.empty();
 }
 
-bool netbiosQuery(const std::string& ip, LanProbeInfo& info, DWORD timeoutMs = 220) {
+bool netbiosQuery(const std::string& ip, LanProbeInfo& info, DWORD timeoutMs = 180) {
   IN_ADDR addr{};
   if (InetPtonA(AF_INET, ip.c_str(), &addr) != 1) return false;
 
@@ -1006,21 +1007,23 @@ bool isRandomizedMac(const std::string& mac) {
 struct OuiInfo { const char* oui; const char* vendor; const char* type; };
 const OuiInfo kOuiTable[] = {
     {"00000C", "思科", "交换机"}, {"000048", "爱普生", "打印机"}, {"000074", "理光", "打印机"},
-    {"000142", "思科", "交换机"}, {"0001E6", "惠普", ""}, {"00095B", "网件", "AP/Wi-Fi"},
+    {"000142", "思科", "交换机"}, {"0001E6", "惠普", "打印机"}, {"00095B", "网件", "AP/Wi-Fi"},
     {"000AC2", "烽火", "路由器"}, {"000AEB", "TP-LINK", "AP/Wi-Fi"}, {"000FE2", "新华三H3C", "交换机"},
     {"000FE5", "水星", "AP/Wi-Fi"}, {"001132", "群晖NAS", "电脑/服务器"}, {"001122", "群晖NAS", "电脑/服务器"},
-    {"001478", "TP-LINK", "AP/Wi-Fi"}, {"001A2A", "海康威视", "摄像头"}, {"001E0E", "爱普生", "打印机"},
-    {"00408C", "安讯士AXIS", "摄像头"}, {"004B12", "乐鑫Espressif", "智能设备"}, {"007007", "乐鑫Espressif", "智能设备"},
-    {"008092", "兄弟", "打印机"}, {"009EC8", "小米", "手机"}, {"00B00C", "腾达", "AP/Wi-Fi"},
-    {"00BC99", "海康威视", "摄像头"}, {"00E0FC", "华为", "交换机"}, {"08EDED", "大华", "摄像头"},
-    {"14A78B", "大华", "摄像头"}, {"18C23C", "Aqara绿米", "智能设备"}, {"240F9B", "海康威视", "摄像头"},
-    {"28C68F", "华硕", "AP/Wi-Fi"}, {"30055C", "兄弟", "打印机"}, {"48EA63", "宇视", "摄像头"},
-    {"50C7BF", "TP-LINK", "AP/Wi-Fi"}, {"54EF44", "Aqara绿米", "智能设备"}, {"6032B1", "TP-LINK", "AP/Wi-Fi"},
-    {"7483C2", "Ubiquiti", "AP/Wi-Fi"}, {"A0F3C1", "TP-LINK", "AP/Wi-Fi"}, {"ACCC8E", "安讯士AXIS", "摄像头"},
-    {"B827EB", "树莓派", "电脑/服务器"}, {"DCA632", "树莓派", "电脑/服务器"}, {"E45F01", "树莓派", "电脑/服务器"},
-    {"C83A35", "腾达", "AP/Wi-Fi"}, {"D89EF3", "华硕", "AP/Wi-Fi"}, {"E43883", "Ubiquiti", "AP/Wi-Fi"},
-    {"EC71DB", "Reolink", "摄像头"}, {"F09FC2", "Ubiquiti", "AP/Wi-Fi"}, {"F4EC38", "TP-LINK", "AP/Wi-Fi"},
-    {"FC3497", "华硕", "AP/Wi-Fi"},
+    {"245EBE", "威联通QNAP", "电脑/服务器"}, {"001478", "TP-LINK", "AP/Wi-Fi"}, {"001A2A", "海康威视", "摄像头"},
+    {"001E0E", "爱普生", "打印机"}, {"00408C", "安讯士AXIS", "摄像头"}, {"004B12", "乐鑫Espressif", "智能设备"},
+    {"007007", "乐鑫Espressif", "智能设备"}, {"008092", "兄弟", "打印机"}, {"009EC8", "小米", "手机"},
+    {"640980", "小米", "手机"}, {"F8A45F", "小米", "手机"}, {"00B00C", "腾达", "AP/Wi-Fi"},
+    {"00BC99", "海康威视", "摄像头"}, {"C056E3", "海康威视", "摄像头"}, {"00E0FC", "华为", "交换机"},
+    {"08EDED", "大华", "摄像头"}, {"14A78B", "大华", "摄像头"}, {"E0508B", "大华", "摄像头"},
+    {"18C23C", "Aqara绿米", "智能设备"}, {"240F9B", "海康威视", "摄像头"}, {"28C68F", "华硕", "AP/Wi-Fi"},
+    {"30055C", "兄弟", "打印机"}, {"48EA63", "宇视", "摄像头"}, {"50C7BF", "TP-LINK", "AP/Wi-Fi"},
+    {"54EF44", "Aqara绿米", "智能设备"}, {"6032B1", "TP-LINK", "AP/Wi-Fi"}, {"7483C2", "Ubiquiti", "AP/Wi-Fi"},
+    {"A0F3C1", "TP-LINK", "AP/Wi-Fi"}, {"A4C138", "涂鸦Tuya", "智能设备"}, {"D81F12", "涂鸦Tuya", "智能设备"},
+    {"ACCC8E", "安讯士AXIS", "摄像头"}, {"B827EB", "树莓派", "电脑/服务器"}, {"DCA632", "树莓派", "电脑/服务器"},
+    {"D83ADD", "树莓派", "电脑/服务器"}, {"E45F01", "树莓派", "电脑/服务器"}, {"C83A35", "腾达", "AP/Wi-Fi"},
+    {"D89EF3", "华硕", "AP/Wi-Fi"}, {"E43883", "Ubiquiti", "AP/Wi-Fi"}, {"EC71DB", "Reolink", "摄像头"},
+    {"F09FC2", "Ubiquiti", "AP/Wi-Fi"}, {"F4EC38", "TP-LINK", "AP/Wi-Fi"}, {"FC3497", "华硕", "AP/Wi-Fi"},
 };
 
 std::pair<std::string, std::string> lookupOui(const std::string& oui) {
@@ -1043,9 +1046,82 @@ int ipv4LastOctet(const std::string& ip) {
   return (v >= 0 && v <= 255) ? v : -1;
 }
 
+bool isPureIpv4OrHost(const std::string& s) {
+  if (s.empty()) return true;
+  if (isValidIpv4(s)) return true;
+  std::string low = toLowerAscii(s);
+  return low == "localhost" || low == "localhost.localdomain" || low == "workgroup" || low == "mshome";
+}
+
+std::string sanitizeDeviceLabel(const std::string& raw) {
+  std::string s = trimAscii(raw);
+  if (s.empty()) return {};
+  static const char* kSuffixes[] = {
+      ".local.", ".local", ".lan", ".home", ".arpa", ".internal"
+  };
+  std::string low = toLowerAscii(s);
+  for (const char* suf : kSuffixes) {
+    size_t sl = std::strlen(suf);
+    if (low.size() > sl && low.compare(low.size() - sl, sl, suf) == 0) {
+      s.erase(s.size() - sl);
+      s = trimAscii(s);
+      break;
+    }
+  }
+  if (isPureIpv4OrHost(s)) return {};
+  return s;
+}
+
+bool isGenericProbeName(const std::string& name) {
+  std::string low = toLowerAscii(trimAscii(name));
+  if (low.empty()) return true;
+  return nameHasAny(low, {
+      "generic", "unknown", "device", "dlna", "upnp", "mediarenderer",
+      "basic device", "igd", "internet gateway device", "workgroup"
+  });
+}
+
+struct NamePick {
+  std::string name;
+  std::string source;
+};
+
+NamePick pickBestDeviceName(const std::string& dnsHost,
+                              const LanProbeInfo& probe,
+                              const std::string& vendor,
+                              const std::string& deviceType) {
+  auto tryCandidate = [](const std::string& raw, const std::string& src, NamePick& out) -> bool {
+    std::string clean = sanitizeDeviceLabel(raw);
+    if (clean.empty() || isGenericProbeName(clean)) return false;
+    out.name = clean;
+    out.source = src;
+    return true;
+  };
+
+  NamePick picked;
+  if (tryCandidate(probe.ssdpFriendlyName, "SSDP 设备上报", picked)) return picked;
+  if (tryCandidate(probe.ssdpModelName, "SSDP 型号", picked)) return picked;
+  if (tryCandidate(probe.mdnsName, "mDNS 服务公告", picked)) return picked;
+  if (tryCandidate(probe.netbiosName, "NetBIOS 查询", picked)) return picked;
+  if (tryCandidate(dnsHost, "DNS 反查", picked)) return picked;
+
+  if (!vendor.empty() && !deviceType.empty() && deviceType != "未知") {
+    picked.name = vendor + " " + deviceType;
+    picked.source = "MAC OUI";
+    return picked;
+  }
+  if (!deviceType.empty() && deviceType != "未知") {
+    picked.name = deviceType;
+    picked.source = "特征推断";
+    return picked;
+  }
+  return {};
+}
+
 std::string classifyScanDevice(const std::string& ip, const std::string& gateway,
                                const std::string& hostname, const std::string& mac,
-                               const LanProbeInfo* probe = nullptr, std::string* outVendor = nullptr) {
+                               const LanProbeInfo* probe, bool allowPortProbe,
+                               std::string* outVendor) {
   if (outVendor) outVendor->clear();
   if (!gateway.empty() && ip == gateway) return "路由器";
 
@@ -1065,10 +1141,10 @@ std::string classifyScanDevice(const std::string& ip, const std::string& gateway
 
   if (name.find("internetgatewaydevice") != std::string::npos) return "路由器";
   if (svc.find("_airport") != std::string::npos || svc.find("_sleep-proxy") != std::string::npos) return "路由器";
-  if (svc.find("_airplay") != std::string::npos || svc.find("_raop") != std::string::npos ||
-      svc.find("_googlecast") != std::string::npos || name.find("mediarenderer") != std::string::npos) return "智能设备";
   if (svc.find("_ipp") != std::string::npos || svc.find("_printer") != std::string::npos ||
       svc.find("_pdl-datastream") != std::string::npos || svc.find("_scanner") != std::string::npos) return "打印机";
+  if (svc.find("_airplay") != std::string::npos || svc.find("_raop") != std::string::npos ||
+      svc.find("_googlecast") != std::string::npos || name.find("mediarenderer") != std::string::npos) return "智能设备";
 
   if (nameHasAny(name, {"router", "gateway", "tp-link", "tplink", "tenda", "mercury",
                         "netgear", "linksys", "dlink", "d-link", "asus", "mi-router",
@@ -1114,20 +1190,20 @@ std::string classifyScanDevice(const std::string& ip, const std::string& gateway
   const std::pair<std::string, std::string> ouiHit = lookupOui(oui);
   if (outVendor && !ouiHit.first.empty()) *outVendor = ouiHit.first;
   const std::string vendorType = ouiHit.second;
-  if (vendorType == "摄像头" || vendorType == "打印机") return vendorType;
+  if (!vendorType.empty()) return vendorType;
 
-  if (tcpPortOpen(ip, 554) || tcpPortOpen(ip, 37777) || tcpPortOpen(ip, 8000) || tcpPortOpen(ip, 34567))
-    return "摄像头";
-  if (tcpPortOpen(ip, 9100) || tcpPortOpen(ip, 631) || tcpPortOpen(ip, 515))
-    return "打印机";
-  if (tcpPortOpen(ip, 62078) || tcpPortOpen(ip, 5555))
-    return "手机";
-  if (vendorType == "交换机" || vendorType == "路由器" || vendorType == "AP/Wi-Fi") return vendorType;
-  if (vendorType == "智能设备") return vendorType;
-  if (tcpPortOpen(ip, 445) || tcpPortOpen(ip, 3389) || tcpPortOpen(ip, 22))
-    return "电脑/服务器";
-  if (vendorType == "电脑/服务器") return vendorType;
-  if (vendorType == "手机") return vendorType;
+  if (allowPortProbe) {
+    const DWORD kPortMs = 85;
+    if (tcpPortOpen(ip, 554, kPortMs) || tcpPortOpen(ip, 37777, kPortMs) ||
+        tcpPortOpen(ip, 8000, kPortMs) || tcpPortOpen(ip, 34567, kPortMs))
+      return "摄像头";
+    if (tcpPortOpen(ip, 9100, kPortMs) || tcpPortOpen(ip, 631, kPortMs) || tcpPortOpen(ip, 515, kPortMs))
+      return "打印机";
+    if (tcpPortOpen(ip, 62078, kPortMs) || tcpPortOpen(ip, 5555, kPortMs))
+      return "手机";
+    if (tcpPortOpen(ip, 445, kPortMs) || tcpPortOpen(ip, 3389, kPortMs) || tcpPortOpen(ip, 22, kPortMs))
+      return "电脑/服务器";
+  }
 
   int last = ipv4LastOctet(ip);
   if (last == 1 || last == 254) return "路由器";
@@ -1509,29 +1585,26 @@ void runScanTargetsWorker(const std::vector<std::string>& targets, const std::st
           if (doNb) netbiosQuery(targetIp, probe);
 
           hostname = queryHostnameForIpv4(targetIp);
-          if (!hostname.empty()) nameSource = "DNS 反查";
-          if (hostname.empty()) {
-            std::string mdnsHost = doMdns ? queryMdnsHostnameForIpv4(targetIp) : std::string();
+          if (hostname.empty() && doMdns) {
+            std::string mdnsHost = queryMdnsHostnameForIpv4(targetIp);
             if (!mdnsHost.empty()) {
               hostname = mdnsHost;
-              nameSource = "mDNS 查询";
               if (probe.mdnsName.empty()) probe.mdnsName = mdnsHost;
-            } else if (!probe.netbiosName.empty()) {
-              hostname = probe.netbiosName;
-              nameSource = "NetBIOS 查询";
             }
           }
           if (mac.empty() && !probe.netbiosMac.empty()) mac = probe.netbiosMac;
-          if (hostname.empty()) {
-            if (!probe.ssdpFriendlyName.empty()) { hostname = probe.ssdpFriendlyName; nameSource = "SSDP 设备上报"; }
-            else if (!probe.ssdpModelName.empty()) { hostname = probe.ssdpModelName; nameSource = "SSDP 型号"; }
-            else if (!probe.mdnsName.empty()) { hostname = probe.mdnsName; nameSource = "mDNS 服务公告"; }
-          }
-          deviceType = classifyScanDevice(targetIp, gateway, hostname, mac, &probe, &vendor);
+
+          std::string prelimType = classifyScanDevice(targetIp, gateway, hostname, mac, &probe, false, &vendor);
+          bool needPortProbe = (prelimType == "未知" ||
+                                (vendor.empty() && sanitizeDeviceLabel(hostname).empty() &&
+                                 sanitizeDeviceLabel(probe.ssdpFriendlyName).empty() &&
+                                 sanitizeDeviceLabel(probe.netbiosName).empty()));
+          deviceType = classifyScanDevice(targetIp, gateway, hostname, mac, &probe, needPortProbe, &vendor);
           if (isGateway && deviceType == "未知") deviceType = "路由器";
-          if (!hostname.empty()) deviceName = hostname;
-          else if (!vendor.empty()) deviceName = vendor + " " + deviceType;
-          else deviceName = deviceType;
+
+          NamePick picked = pickBestDeviceName(hostname, probe, vendor, deviceType);
+          deviceName = picked.name;
+          nameSource = picked.source;
         }
         ULONGLONG now = GetTickCount64();
         {
