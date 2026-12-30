@@ -868,6 +868,36 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
 .nt-dev-pop .acts .nt-btn{padding:4px 10px;font-size:11px}
 .nt-vendor-chip{display:inline-block;font-size:9.5px;font-weight:650;padding:1px 6px;border-radius:5px;margin-left:5px;vertical-align:1px;color:var(--indigo);border:1px solid rgba(123,140,255,.4);background:rgba(123,140,255,.12);max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nt-adp-chip{display:inline-block;font-size:9.5px;font-weight:600;padding:1px 6px;border-radius:5px;margin-left:5px;vertical-align:1px;color:var(--dim);border:1px solid var(--card-line);background:rgba(255,255,255,.04);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* === Network Toolbox Extended Tools === */
+.nt-subtabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;flex:0 0 auto}
+.nt-subtab{padding:4px 11px;border-radius:7px;border:1px solid var(--card-line);background:var(--card-bg);color:var(--muted);font-size:11.5px;cursor:pointer}
+.nt-subtab.on{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.55);color:var(--val);font-weight:600}
+.nt-subpane{display:none;flex-direction:column;flex:1 1 auto;min-height:0}
+.nt-subpane.show{display:flex}
+.nt-mini-row{display:grid;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px dashed rgba(125,170,255,.12);font-size:11.5px;font-variant-numeric:tabular-nums}
+.nt-mini-row:last-child{border-bottom:none}
+.nt-mini-row.head{position:sticky;top:0;z-index:2;background:var(--card-bg);border-bottom:1px solid var(--card-line);color:var(--muted);font-weight:600;font-size:11px}
+.nt-ports-grid{grid-template-columns:56px 1.2fr 70px 90px 64px 1.1fr 78px}
+.nt-tscan-grid{grid-template-columns:72px 86px 1fr 78px 90px}
+.nt-arp-grid{grid-template-columns:130px 150px 64px 1fr 120px}
+.nt-wifi-grid{grid-template-columns:1.2fr 110px 1fr 74px}
+.nt-wol-grid{grid-template-columns:1.1fr 145px 125px 56px 118px}
+.nt-pill{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:10.5px;border:1px solid var(--card-line);background:rgba(125,170,255,.08);color:var(--txt);white-space:nowrap}
+.nt-pill.ok{color:var(--green);border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.1)}
+.nt-pill.bad{color:var(--red);border-color:rgba(248,113,113,.4);background:rgba(248,113,113,.1)}
+.nt-cidr-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:8px;margin-top:8px}
+.nt-cidr-card{border:1px solid var(--card-line);border-radius:9px;padding:9px 11px;background:var(--card-bg);display:flex;flex-direction:column;gap:3px}
+.nt-cidr-card .k{font-size:11px;color:var(--muted)}
+.nt-cidr-card .v{font-size:13.5px;color:var(--val);font-weight:600;font-variant-numeric:tabular-nums;word-break:break-all}
+.nt-section-box{border:1px solid var(--card-line);border-radius:10px;padding:10px 12px;background:var(--card-bg);margin-top:8px;display:flex;flex-direction:column;gap:7px}
+.nt-section-box h4{font-size:12.5px;color:var(--val);margin:0;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.nt-btn.danger{border-color:rgba(248,113,113,.5);color:var(--red);background:rgba(248,113,113,.08)}
+.nt-btn.danger:hover{background:rgba(248,113,113,.18)}
+.nt-btn.sm{padding:3px 8px;font-size:11px;border-radius:6px}
+.nt-preset-chips{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.nt-preset-chip{padding:2px 8px;border-radius:6px;border:1px solid var(--card-line);background:var(--card-bg);color:var(--muted);font-size:11px;cursor:pointer}
+.nt-preset-chip:hover{color:var(--val);border-color:rgba(56,189,248,.5)}
 </style>
 </head>
 <body class="expanded">
@@ -1306,6 +1336,10 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
    <button class="nt-tab" data-nt-tab="scan">局域网空余 IP 扫描</button>
    <button class="nt-tab" data-nt-tab="hosts">Hosts 拦截 / 域名映射</button>
    <button class="nt-tab" data-nt-tab="network">网卡 / DHCP / DNS</button>
+   <button class="nt-tab" data-nt-tab="ports">端口占用 / 扫描</button>
+   <button class="nt-tab" data-nt-tab="cidr">CIDR 子网计算</button>
+   <button class="nt-tab" data-nt-tab="arp">ARP / 远程唤醒</button>
+   <button class="nt-tab" data-nt-tab="rescue">网络急救 / Wi-Fi</button>
   </div>
   <section class="nt-pane show" id="ntPaneDns">
    <p class="nt-muted">调用 Windows DNS Client 接口清空本机 DNS 解析缓存，不会修改网卡 DNS 服务器地址。</p>
@@ -1397,6 +1431,101 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
    <div class="nt-row"><button class="nt-btn primary" id="ntHostAdd">添加拦截 / 映射</button><button class="nt-btn" id="ntHostReload">刷新列表</button><button class="nt-btn" id="ntHostsReset">一键恢复 Hosts 默认配置</button></div>
    <div class="nt-status" id="ntHostsStatus"></div>
    <div class="nt-list" id="ntHostsList"></div>
+  </section>
+  <section class="nt-pane" id="ntPanePorts">
+   <div class="nt-subtabs">
+    <button type="button" class="nt-subtab on" data-ports-sub="listen">本机监听端口</button>
+    <button type="button" class="nt-subtab" data-ports-sub="scan">TCP 端口扫描</button>
+   </div>
+   <div class="nt-subpane show" id="ntPortsSubListen">
+    <div class="nt-row">
+     <input id="ntPortsFilter" placeholder="按端口、进程名、PID、协议或服务筛选（如 8080、node、UDP）">
+     <button type="button" class="nt-btn primary" id="ntPortsReload">刷新监听端口</button>
+    </div>
+    <div class="nt-status" id="ntPortsStatus"></div>
+    <div class="nt-list" id="ntPortsList"></div>
+   </div>
+   <div class="nt-subpane" id="ntPortsSubScan">
+    <p class="nt-muted">探测目标主机的 TCP 端口连通性与延迟（单次最多 256 个端口，支持逗号/空格/范围，如 22,80,443,8000-8010）。</p>
+    <div class="nt-row">
+     <input id="ntTcpHost" placeholder="目标 IPv4 或域名，例如 192.168.2.1">
+     <input id="ntTcpPorts" placeholder="端口列表，留空扫描常用 19 个端口">
+     <button type="button" class="nt-btn primary" id="ntTcpScanBtn">开始扫描</button>
+    </div>
+    <div class="nt-preset-chips">
+     <span class="nt-muted" style="font-size:11px;margin:0">常用预设：</span>
+     <button type="button" class="nt-preset-chip" data-tcp-preset="">常用 19 端口</button>
+     <button type="button" class="nt-preset-chip" data-tcp-preset="80,443,8080,8443,3000,5173,8000">Web 服务</button>
+     <button type="button" class="nt-preset-chip" data-tcp-preset="22,23,3389,5900,445,139">远程 / 文件共享</button>
+     <button type="button" class="nt-preset-chip" data-tcp-preset="1433,1521,3306,5432,6379,27017">数据库</button>
+    </div>
+    <div class="nt-status" id="ntTcpStatus"></div>
+    <div class="nt-list" id="ntTcpList"></div>
+   </div>
+  </section>
+  <section class="nt-pane" id="ntPaneCidr">
+   <p class="nt-muted">纯前端离线计算 IPv4 子网信息，输入 CIDR 后自动算出网络地址、广播地址、掩码、可用 IP 范围与主机总数，可一键填入局域网扫描。</p>
+   <div class="nt-row">
+    <input id="ntCidrInput" value="192.168.2.0/24" placeholder="输入 CIDR，例如 192.168.2.0/24 或 10.0.0.1/22">
+    <button type="button" class="nt-btn primary" id="ntCidrCalcBtn">立即计算</button>
+    <button type="button" class="nt-btn" id="ntCidrToScan">用此网段扫描</button>
+   </div>
+   <div class="nt-preset-chips">
+    <span class="nt-muted" style="font-size:11px;margin:0">快速示例：</span>
+    <button type="button" class="nt-preset-chip" data-cidr-preset="192.168.2.0/24">192.168.2.0/24</button>
+    <button type="button" class="nt-preset-chip" data-cidr-preset="192.168.1.0/24">192.168.1.0/24</button>
+    <button type="button" class="nt-preset-chip" data-cidr-preset="10.0.0.0/22">10.0.0.0/22</button>
+    <button type="button" class="nt-preset-chip" data-cidr-preset="172.16.0.0/16">172.16.0.0/16</button>
+   </div>
+   <div class="nt-status" id="ntCidrStatus"></div>
+   <div class="nt-cidr-grid" id="ntCidrResult"></div>
+  </section>
+  <section class="nt-pane" id="ntPaneArp">
+   <div class="nt-subtabs">
+    <button type="button" class="nt-subtab on" data-arp-sub="table">ARP 缓存表</button>
+    <button type="button" class="nt-subtab" data-arp-sub="wol">远程唤醒 (WOL)</button>
+   </div>
+   <div class="nt-subpane show" id="ntArpSubTable">
+    <div class="nt-row">
+     <button type="button" class="nt-btn primary" id="ntArpReload">刷新 ARP 表</button>
+     <button type="button" class="nt-btn danger" id="ntArpClear">清理 ARP 缓存 (arp -d *)</button>
+    </div>
+    <div class="nt-status" id="ntArpStatus"></div>
+    <div class="nt-list" id="ntArpList"></div>
+   </div>
+   <div class="nt-subpane" id="ntArpSubWol">
+    <p class="nt-muted">向局域网发送 Wake-on-LAN Magic Packet（UDP 广播），需要目标主机网卡与 BIOS/UEFI 已开启 WOL 功能。</p>
+    <div class="nt-row">
+     <input id="ntWolName" placeholder="备注名称（可选，如 书房台式机）" style="max-width:190px">
+     <input id="ntWolMac" placeholder="目标 MAC，例如 AA:BB:CC:DD:EE:FF">
+     <input id="ntWolBcast" value="255.255.255.255" placeholder="广播地址" style="max-width:165px">
+     <input id="ntWolPort" value="9" placeholder="端口" style="max-width:74px">
+    </div>
+    <div class="nt-row">
+     <button type="button" class="nt-btn primary" id="ntWolSend">发送唤醒包</button>
+     <button type="button" class="nt-btn" id="ntWolSave">保存到常用主机</button>
+    </div>
+    <div class="nt-status" id="ntWolStatus"></div>
+    <div class="nt-list" id="ntWolList"></div>
+   </div>
+  </section>
+  <section class="nt-pane" id="ntPaneRescue">
+   <div class="nt-section-box">
+    <h4>网络协议栈急救包 <span class="nt-muted" style="font-size:11px;margin:0">高风险重置操作需点击两次确认，部分操作需要管理员权限</span></h4>
+    <div class="nt-row" style="margin:0;flex-wrap:wrap">
+     <button type="button" class="nt-btn" data-rescue-mode="dns">刷新 DNS 缓存</button>
+     <button type="button" class="nt-btn" data-rescue-mode="arp">清理 ARP 缓存</button>
+     <button type="button" class="nt-btn danger" data-rescue-mode="winsock" data-rescue-confirm="1">重置 Winsock</button>
+     <button type="button" class="nt-btn danger" data-rescue-mode="ip" data-rescue-confirm="1">重置 TCP/IP</button>
+     <button type="button" class="nt-btn danger" data-rescue-mode="all" data-rescue-confirm="1">一键全面急救</button>
+    </div>
+    <div class="nt-status" id="ntRescueStatus"></div>
+   </div>
+   <div class="nt-section-box" style="flex:1 1 auto;min-height:0">
+    <h4>已保存 Wi-Fi 密码查看 <button type="button" class="nt-btn sm primary" id="ntWifiLoad">读取 Wi-Fi 密码</button></h4>
+    <div class="nt-status" id="ntWifiStatus"></div>
+    <div class="nt-list" id="ntWifiList" style="margin-top:2px"></div>
+   </div>
   </section>
  </div>
  <div class="nt-dev-pop" id="ntDevPop"></div>
@@ -3474,11 +3603,14 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
       var target=tab||'dns';
       document.querySelectorAll('[data-nt-tab]').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-nt-tab')===target); });
       document.querySelectorAll('.nt-pane').forEach(function(p){ p.classList.remove('show'); });
-      var map={dns:'ntPaneDns',scan:'ntPaneScan',hosts:'ntPaneHosts',network:'ntPaneNetwork'};
+      var map={dns:'ntPaneDns',scan:'ntPaneScan',hosts:'ntPaneHosts',network:'ntPaneNetwork',ports:'ntPanePorts',cidr:'ntPaneCidr',arp:'ntPaneArp',rescue:'ntPaneRescue'};
       var pane=ntEl(map[target]||'ntPaneDns'); if(pane) pane.classList.add('show');
       if(target==='hosts') ntLoadHosts();
       if(target==='network') ntLoadNetwork();
       if(target==='scan'){ ntFillScanAdapter(); ntPollScanStatus(); }
+      if(target==='ports') ntLoadPorts();
+      if(target==='cidr') ntCalcCidr();
+      if(target==='arp'){ ntLoadArp(); ntRenderWolHosts(); }
     }
     function ntOpenPingForIp(ip){
       if(!ip || typeof openNdModal!=='function' || typeof setPingSectionVisible!=='function' || typeof addPingHosts!=='function'){
@@ -3824,6 +3956,8 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
       var acts='<div class="acts">'
         +'<button class="nt-btn primary" data-dev-act="ping">加入多目标 Ping</button>'
         +(isOcc?'<button class="nt-btn" data-dev-act="diag">网络排查此 IP</button>':'')
+        +'<button class="nt-btn" data-dev-act="tscan">扫描常用端口</button>'
+        +(it.mac?'<button class="nt-btn" data-dev-act="wol">远程唤醒 (WOL)</button>':'')
         +'<button class="nt-btn" data-dev-act="copy">复制设备信息</button>'
         +'<button class="nt-btn" data-dev-act="close">关闭</button></div>';
       pop.innerHTML=head+rows.join('')+acts;
@@ -3839,6 +3973,21 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
       if(act==='close'){ ntHideDevPop(); return; }
       if(act==='ping'){ ntHideDevPop(); ntOpenPingForIp(ip); return; }
       if(act==='diag'){ ntHideDevPop(); ntClose(); if(typeof openNdModal==='function') openNdModal(ip); return; }
+      if(act==='tscan'){
+        ntHideDevPop(); ntOpen('ports'); ntSetPortsSub('scan');
+        if(ntEl('ntTcpHost')) ntEl('ntTcpHost').value=ip;
+        if(ntEl('ntTcpPorts')) ntEl('ntTcpPorts').value='';
+        ntRunTcpScan();
+        return;
+      }
+      if(act==='wol'){
+        if(!it||!it.mac){ showToast('该设备没有可用 MAC 地址', true); return; }
+        ntHideDevPop(); ntOpen('arp'); ntSetArpSub('wol');
+        if(ntEl('ntWolName')) ntEl('ntWolName').value=it.device_name||it.hostname||it.ip;
+        if(ntEl('ntWolMac')) ntEl('ntWolMac').value=it.mac;
+        ntSetStatus('ntWolStatus', '已填入 '+it.mac+'，点击「发送唤醒包」即可唤醒', false);
+        return;
+      }
       if(act==='copy'){ if(it) ntCopyTextFallback(ntDevSummary(it),'已复制设备信息'); return; }
     });
     if(ntEl('ntFreeIps')) ntEl('ntFreeIps').addEventListener('click',function(e){
@@ -3963,6 +4112,333 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
         window.removeStartupItem(db.getAttribute('data-su-del'), db.getAttribute('data-su-del-src'), db.getAttribute('data-su-del-scope')).then(function(r){ ntSetStatus('startupStatus', (r&&(r.msg||r.error||r.err))||((r&&r.ok)?'已删除':'删除失败'), !(r&&r.ok)); suLoad(); }).catch(function(){});
       }
     });
+    // === 1. 本机监听端口 & 2. TCP 端口扫描 ===
+    function ntSetPortsSub(sub){
+      document.querySelectorAll('[data-ports-sub]').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-ports-sub')===sub); });
+      if(ntEl('ntPortsSubListen')) ntEl('ntPortsSubListen').classList.toggle('show', sub==='listen');
+      if(ntEl('ntPortsSubScan')) ntEl('ntPortsSubScan').classList.toggle('show', sub==='scan');
+    }
+    document.querySelectorAll('[data-ports-sub]').forEach(function(b){
+      b.addEventListener('click', function(){ ntSetPortsSub(b.getAttribute('data-ports-sub')); });
+    });
+    var ntPortsBusy=false;
+    function ntLoadPorts(){
+      if(ntPortsBusy) return;
+      if(typeof window.listListeningPorts!=='function'){ ntSetStatus('ntPortsStatus','后端未接入 listListeningPorts 接口',true); return; }
+      var filter=(ntEl('ntPortsFilter')?ntEl('ntPortsFilter').value:'').trim();
+      ntPortsBusy=true;
+      ntSetStatus('ntPortsStatus','正在读取本机监听端口...',false);
+      window.listListeningPorts(filter).then(function(r){
+        ntPortsBusy=false;
+        var box=ntEl('ntPortsList'); if(!box) return;
+        if(!r||!r.ok){ ntSetStatus('ntPortsStatus',(r&&(r.error||r.err))||'读取失败',true); box.innerHTML=''; return; }
+        var items=r.items||[];
+        ntSetStatus('ntPortsStatus','共 '+items.length+' 个监听端口',false);
+        if(!items.length){ box.innerHTML='<div class="nt-muted" style="padding:14px;text-align:center">没有匹配的监听端口</div>'; return; }
+        var html='<div class="nt-mini-row head nt-ports-grid"><span>协议</span><span>本地地址</span><span>端口</span><span>状态</span><span>PID</span><span>进程 / 服务</span><span>操作</span></div>';
+        for(var i=0;i<items.length;i++){
+          var it=items[i];
+          var pname=it.name||'-'; if(it.service) pname+=' ('+it.service+')';
+          var act=(it.pid>0)?('<button type="button" class="nt-btn sm danger" data-port-kill="'+it.pid+'" data-port-name="'+ntEsc(it.name||'')+'">结束进程</button>'):'<span class="nt-muted" style="margin:0">-</span>';
+          html+='<div class="nt-mini-row nt-ports-grid">'
+            +'<span><span class="nt-pill">'+ntEsc(it.proto||'')+'</span></span>'
+            +'<span style="word-break:break-all">'+ntEsc(it.ip||'*')+'</span>'
+            +'<span style="color:var(--val);font-weight:600">'+ntEsc(String(it.port||''))+'</span>'
+            +'<span class="nt-muted" style="margin:0">'+ntEsc(it.state||'')+'</span>'
+            +'<span>'+ntEsc(String(it.pid||'-'))+'</span>'
+            +'<span style="word-break:break-all">'+ntEsc(pname)+'</span>'
+            +'<span>'+act+'</span></div>';
+        }
+        box.innerHTML=html;
+      }).catch(function(){ ntPortsBusy=false; ntSetStatus('ntPortsStatus','读取监听端口请求失败',true); });
+    }
+    if(ntEl('ntPortsReload')) ntEl('ntPortsReload').addEventListener('click', ntLoadPorts);
+    if(ntEl('ntPortsFilter')) ntEl('ntPortsFilter').addEventListener('keydown', function(e){ if(e.key==='Enter') ntLoadPorts(); });
+    if(ntEl('ntPortsList')) ntEl('ntPortsList').addEventListener('click', function(e){
+      var b=e.target.closest?e.target.closest('[data-port-kill]'):null; if(!b) return;
+      var pid=parseInt(b.getAttribute('data-port-kill'),10);
+      var nm=b.getAttribute('data-port-name')||('PID '+pid);
+      if(!pid||typeof window.killProcess!=='function'){ showToast('无法结束该进程',true); return; }
+      if(b.getAttribute('data-armed')!=='1'){
+        b.setAttribute('data-armed','1'); b.textContent='确认结束';
+        setTimeout(function(){ if(b.isConnected){ b.removeAttribute('data-armed'); b.textContent='结束进程'; } }, 3500);
+        return;
+      }
+      window.killProcess(pid).then(function(r){
+        if(r&&r.ok){ showToast('已结束 '+nm+' (PID '+pid+')'); setTimeout(ntLoadPorts, 450); }
+        else showToast((r&&(r.error||r.err))||'结束进程失败（可能需要管理员权限）', true);
+      }).catch(function(){ showToast('结束进程请求失败', true); });
+    });
+
+    function ntRunTcpScan(){
+      if(typeof window.scanTcpPorts!=='function'){ ntSetStatus('ntTcpStatus','后端未接入 scanTcpPorts 接口',true); return; }
+      var host=(ntEl('ntTcpHost')?ntEl('ntTcpHost').value:'').trim();
+      var ports=(ntEl('ntTcpPorts')?ntEl('ntTcpPorts').value:'').trim();
+      if(!host){ ntSetStatus('ntTcpStatus','请输入目标 IPv4 或域名',true); return; }
+      var btn=ntEl('ntTcpScanBtn'); if(btn) btn.disabled=true;
+      ntSetStatus('ntTcpStatus','正在扫描 '+host+' 的 TCP 端口...',false);
+      var box=ntEl('ntTcpList'); if(box) box.innerHTML='';
+      window.scanTcpPorts(host, ports).then(function(r){
+        if(btn) btn.disabled=false;
+        if(!r||!r.ok){ ntSetStatus('ntTcpStatus',(r&&(r.error||r.err))||'扫描失败',true); return; }
+        var items=r.items||[];
+        ntSetStatus('ntTcpStatus',(r.host||host)+(r.ip&&r.ip!==r.host?(' ('+r.ip+')'):'')+'：共探测 '+r.total+' 个端口，开放 '+r.open+' 个',false);
+        if(!items.length){ if(box) box.innerHTML='<div class="nt-muted" style="padding:14px;text-align:center">无结果</div>'; return; }
+        var html='<div class="nt-mini-row head nt-tscan-grid"><span>端口</span><span>状态</span><span>服务识别</span><span>延迟</span><span>操作</span></div>';
+        for(var i=0;i<items.length;i++){
+          var it=items[i];
+          var pill=it.open?'<span class="nt-pill ok">开放</span>':'<span class="nt-pill bad">关闭/超时</span>';
+          var rtt=it.open?(it.rtt_ms>=0?(it.rtt_ms+' ms'):'-'):'-';
+          var cp=it.open?'<button type="button" class="nt-btn sm" data-tcp-copy="'+ntEsc((r.host||host)+':'+it.port)+'">复制地址</button>':'';
+          html+='<div class="nt-mini-row nt-tscan-grid">'
+            +'<span style="color:var(--val);font-weight:600">'+ntEsc(String(it.port))+'</span>'
+            +'<span>'+pill+'</span>'
+            +'<span>'+ntEsc(it.service||'-')+'</span>'
+            +'<span>'+ntEsc(rtt)+'</span>'
+            +'<span>'+cp+'</span></div>';
+        }
+        if(box) box.innerHTML=html;
+      }).catch(function(){ if(btn) btn.disabled=false; ntSetStatus('ntTcpStatus','端口扫描请求失败',true); });
+    }
+    if(ntEl('ntTcpScanBtn')) ntEl('ntTcpScanBtn').addEventListener('click', ntRunTcpScan);
+    if(ntEl('ntTcpHost')) ntEl('ntTcpHost').addEventListener('keydown', function(e){ if(e.key==='Enter') ntRunTcpScan(); });
+    if(ntEl('ntTcpPorts')) ntEl('ntTcpPorts').addEventListener('keydown', function(e){ if(e.key==='Enter') ntRunTcpScan(); });
+    document.querySelectorAll('[data-tcp-preset]').forEach(function(b){
+      b.addEventListener('click', function(){
+        if(ntEl('ntTcpPorts')) ntEl('ntTcpPorts').value=b.getAttribute('data-tcp-preset')||'';
+      });
+    });
+    if(ntEl('ntTcpList')) ntEl('ntTcpList').addEventListener('click', function(e){
+      var b=e.target.closest?e.target.closest('[data-tcp-copy]'):null; if(!b) return;
+      ntCopyTextFallback(b.getAttribute('data-tcp-copy'), '已复制地址');
+    });
+
+    // === 3. CIDR 子网计算器（纯前端） ===
+    function ntIpToInt(ip){
+      var p=String(ip||'').trim().split('.');
+      if(p.length!==4) return null;
+      var n=0;
+      for(var i=0;i<4;i++){
+        if(!/^\d+$/.test(p[i])) return null;
+        var v=parseInt(p[i],10);
+        if(v<0||v>255) return null;
+        n=((n<<8)|v)>>>0;
+      }
+      return n;
+    }
+    function ntIntToIp(n){
+      n=n>>>0;
+      return [(n>>>24)&255,(n>>>16)&255,(n>>>8)&255,n&255].join('.');
+    }
+    var ntLastCidrStr='';
+    function ntCalcCidr(){
+      var raw=(ntEl('ntCidrInput')?ntEl('ntCidrInput').value:'').trim();
+      var box=ntEl('ntCidrResult'); if(!box) return;
+      var m=raw.match(/^([\d.]+)\s*\/\s*(\d+)$/);
+      if(!m){ ntSetStatus('ntCidrStatus','请输入有效 CIDR 格式，例如 192.168.2.0/24',true); box.innerHTML=''; ntLastCidrStr=''; return; }
+      var ip=ntIpToInt(m[1]), prefix=parseInt(m[2],10);
+      if(ip===null||prefix<0||prefix>32){ ntSetStatus('ntCidrStatus','IPv4 地址或掩码前缀 (0-32) 无效',true); box.innerHTML=''; ntLastCidrStr=''; return; }
+      var mask=prefix===0?0:((0xffffffff<<(32-prefix))>>>0);
+      var wildcard=(~mask)>>>0;
+      var network=(ip&mask)>>>0;
+      var bcast=(network|wildcard)>>>0;
+      var total=Math.pow(2, 32-prefix);
+      var usable=prefix===32?1:(prefix===31?2:Math.max(0, total-2));
+      var first=prefix>=31?network:((network+1)>>>0);
+      var last=prefix>=31?bcast:((bcast-1)>>>0);
+      var a=(network>>>24)&255;
+      var cls=a<128?'A 类':(a<192?'B 类':(a<224?'C 类':(a<240?'D 类（组播）':'E 类（保留）')));
+      var isPriv=(a===10)||(a===172&&((network>>>16)&255)>=16&&((network>>>16)&255)<=31)||(a===192&&((network>>>16)&255)===168);
+      ntLastCidrStr=ntIntToIp(network)+'/'+prefix;
+      ntSetStatus('ntCidrStatus','标准网段：'+ntLastCidrStr+(isPriv?' · 私有局域网':' · 公网/保留段'),false);
+      var cards=[
+        ['网络地址', ntIntToIp(network)],
+        ['广播地址', ntIntToIp(bcast)],
+        ['子网掩码', ntIntToIp(mask)+' (/'+prefix+')'],
+        ['反掩码 (Wildcard)', ntIntToIp(wildcard)],
+        ['首个可用 IP', ntIntToIp(first)],
+        ['末个可用 IP', ntIntToIp(last)],
+        ['可用主机数', usable.toLocaleString()],
+        ['地址总数 / 类别', total.toLocaleString()+' · '+cls]
+      ];
+      box.innerHTML=cards.map(function(c){ return '<div class="nt-cidr-card"><span class="k">'+ntEsc(c[0])+'</span><span class="v">'+ntEsc(c[1])+'</span></div>'; }).join('');
+    }
+    if(ntEl('ntCidrCalcBtn')) ntEl('ntCidrCalcBtn').addEventListener('click', ntCalcCidr);
+    if(ntEl('ntCidrInput')) ntEl('ntCidrInput').addEventListener('keydown', function(e){ if(e.key==='Enter') ntCalcCidr(); });
+    document.querySelectorAll('[data-cidr-preset]').forEach(function(b){
+      b.addEventListener('click', function(){
+        if(ntEl('ntCidrInput')) ntEl('ntCidrInput').value=b.getAttribute('data-cidr-preset')||'';
+        ntCalcCidr();
+      });
+    });
+    if(ntEl('ntCidrToScan')) ntEl('ntCidrToScan').addEventListener('click', function(){
+      ntCalcCidr();
+      if(!ntLastCidrStr){ showToast('请先输入有效的 CIDR 网段', true); return; }
+      ntOpen('scan');
+      if(ntEl('ntScanTargets')) ntEl('ntScanTargets').value=ntLastCidrStr;
+      showToast('已填入网段 '+ntLastCidrStr+'，点击「开始扫描」即可');
+    });
+
+    // === 4. ARP 缓存表 & 5. Wake-on-LAN ===
+    function ntSetArpSub(sub){
+      document.querySelectorAll('[data-arp-sub]').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-arp-sub')===sub); });
+      if(ntEl('ntArpSubTable')) ntEl('ntArpSubTable').classList.toggle('show', sub==='table');
+      if(ntEl('ntArpSubWol')) ntEl('ntArpSubWol').classList.toggle('show', sub==='wol');
+    }
+    document.querySelectorAll('[data-arp-sub]').forEach(function(b){
+      b.addEventListener('click', function(){ ntSetArpSub(b.getAttribute('data-arp-sub')); });
+    });
+    function ntLoadArp(){
+      if(typeof window.listArpTable!=='function'){ ntSetStatus('ntArpStatus','后端未接入 listArpTable 接口',true); return; }
+      ntSetStatus('ntArpStatus','正在读取 ARP 缓存表...',false);
+      window.listArpTable().then(function(r){
+        var box=ntEl('ntArpList'); if(!box) return;
+        if(!r||!r.ok){ ntSetStatus('ntArpStatus',(r&&(r.error||r.err))||'读取失败',true); box.innerHTML=''; return; }
+        var items=r.items||[];
+        ntSetStatus('ntArpStatus','共 '+items.length+' 条 ARP 记录',false);
+        if(!items.length){ box.innerHTML='<div class="nt-muted" style="padding:14px;text-align:center">ARP 缓存表为空</div>'; return; }
+        var html='<div class="nt-mini-row head nt-arp-grid"><span>IP 地址</span><span>MAC 地址</span><span>类型</span><span>厂商 (OUI)</span><span>操作</span></div>';
+        for(var i=0;i<items.length;i++){
+          var it=items[i];
+          html+='<div class="nt-mini-row nt-arp-grid">'
+            +'<span style="color:var(--val);font-weight:600">'+ntEsc(it.ip||'')+'</span>'
+            +'<span>'+ntEsc(it.mac||'')+'</span>'
+            +'<span><span class="nt-pill">'+ntEsc(it.type||'')+'</span></span>'
+            +'<span class="nt-muted" style="margin:0">'+ntEsc(it.vendor||'-')+'</span>'
+            +'<span style="display:flex;gap:4px"><button type="button" class="nt-btn sm" data-arp-wol="'+ntEsc(it.mac||'')+'" data-arp-ip="'+ntEsc(it.ip||'')+'">唤醒</button><button type="button" class="nt-btn sm" data-arp-copy="'+ntEsc(it.mac||'')+'">复制</button></span></div>';
+        }
+        box.innerHTML=html;
+      }).catch(function(){ ntSetStatus('ntArpStatus','读取 ARP 表请求失败',true); });
+    }
+    if(ntEl('ntArpReload')) ntEl('ntArpReload').addEventListener('click', ntLoadArp);
+    if(ntEl('ntArpClear')) ntEl('ntArpClear').addEventListener('click', function(){
+      if(typeof window.clearArpCache!=='function'){ ntSetStatus('ntArpStatus','后端未接入 clearArpCache 接口',true); return; }
+      window.clearArpCache().then(function(r){
+        ntSetStatus('ntArpStatus',(r&&(r.message||r.error||r.err))||((r&&r.ok)?'已清理 ARP 缓存':'清理失败'),!(r&&r.ok));
+        if(r&&r.ok) setTimeout(ntLoadArp, 350);
+      }).catch(function(){ ntSetStatus('ntArpStatus','清理 ARP 缓存请求失败',true); });
+    });
+    if(ntEl('ntArpList')) ntEl('ntArpList').addEventListener('click', function(e){
+      var cp=e.target.closest?e.target.closest('[data-arp-copy]'):null;
+      if(cp){ ntCopyTextFallback(cp.getAttribute('data-arp-copy'),'已复制 MAC 地址'); return; }
+      var w=e.target.closest?e.target.closest('[data-arp-wol]'):null;
+      if(w){
+        ntSetArpSub('wol');
+        if(ntEl('ntWolName')) ntEl('ntWolName').value=w.getAttribute('data-arp-ip')||'';
+        if(ntEl('ntWolMac')) ntEl('ntWolMac').value=w.getAttribute('data-arp-wol')||'';
+        ntSetStatus('ntWolStatus','已填入 MAC，点击「发送唤醒包」即可',false);
+      }
+    });
+
+    var WOL_KEY='gpumon_wol_hosts_v1';
+    function ntGetWolHosts(){
+      try{ var a=JSON.parse(localStorage.getItem(WOL_KEY)||'[]'); return Array.isArray(a)?a:[]; }catch(_){ return []; }
+    }
+    function ntSaveWolHosts(list){
+      try{ localStorage.setItem(WOL_KEY, JSON.stringify(list||[])); }catch(_){}
+    }
+    function ntSendWol(mac, bcast, port){
+      if(typeof window.sendWolMagicPacket!=='function'){ ntSetStatus('ntWolStatus','后端未接入 sendWolMagicPacket 接口',true); return; }
+      if(!mac){ ntSetStatus('ntWolStatus','请输入有效的 MAC 地址',true); return; }
+      window.sendWolMagicPacket(mac, bcast||'255.255.255.255', parseInt(port,10)||9).then(function(r){
+        ntSetStatus('ntWolStatus',(r&&(r.message||r.error||r.err))||((r&&r.ok)?'已发送唤醒包':'发送失败'),!(r&&r.ok));
+      }).catch(function(){ ntSetStatus('ntWolStatus','发送 WOL 请求失败',true); });
+    }
+    function ntRenderWolHosts(){
+      var box=ntEl('ntWolList'); if(!box) return;
+      var list=ntGetWolHosts();
+      if(!list.length){ box.innerHTML='<div class="nt-muted" style="padding:14px;text-align:center">暂无保存的主机，填入 MAC 后可点击「保存到常用主机」</div>'; return; }
+      var html='<div class="nt-mini-row head nt-wol-grid"><span>备注</span><span>MAC 地址</span><span>广播地址</span><span>端口</span><span>操作</span></div>';
+      for(var i=0;i<list.length;i++){
+        var h=list[i];
+        html+='<div class="nt-mini-row nt-wol-grid">'
+          +'<span style="color:var(--val);font-weight:600">'+ntEsc(h.name||'未命名')+'</span>'
+          +'<span>'+ntEsc(h.mac||'')+'</span>'
+          +'<span>'+ntEsc(h.bcast||'255.255.255.255')+'</span>'
+          +'<span>'+ntEsc(String(h.port||9))+'</span>'
+          +'<span style="display:flex;gap:4px"><button type="button" class="nt-btn sm primary" data-wol-send="'+i+'">唤醒</button><button type="button" class="nt-btn sm danger" data-wol-del="'+i+'">删除</button></span></div>';
+      }
+      box.innerHTML=html;
+    }
+    if(ntEl('ntWolSend')) ntEl('ntWolSend').addEventListener('click', function(){
+      ntSendWol((ntEl('ntWolMac').value||'').trim(), (ntEl('ntWolBcast').value||'255.255.255.255').trim(), (ntEl('ntWolPort').value||'9').trim());
+    });
+    if(ntEl('ntWolSave')) ntEl('ntWolSave').addEventListener('click', function(){
+      var mac=(ntEl('ntWolMac').value||'').trim();
+      var name=(ntEl('ntWolName').value||'').trim()||mac;
+      var bcast=(ntEl('ntWolBcast').value||'255.255.255.255').trim();
+      var port=parseInt((ntEl('ntWolPort').value||'9').trim(),10)||9;
+      if(!mac){ ntSetStatus('ntWolStatus','请先填写 MAC 地址再保存',true); return; }
+      var list=ntGetWolHosts();
+      var dup=-1;
+      for(var i=0;i<list.length;i++){ if((list[i].mac||'').toUpperCase()===mac.toUpperCase()){ dup=i; break; } }
+      var item={name:name, mac:mac, bcast:bcast, port:port};
+      if(dup>=0) list[dup]=item; else list.push(item);
+      ntSaveWolHosts(list); ntRenderWolHosts();
+      ntSetStatus('ntWolStatus','已保存 '+name+' ('+mac+')',false);
+    });
+    if(ntEl('ntWolList')) ntEl('ntWolList').addEventListener('click', function(e){
+      var sb=e.target.closest?e.target.closest('[data-wol-send]'):null;
+      if(sb){
+        var h=ntGetWolHosts()[parseInt(sb.getAttribute('data-wol-send'),10)];
+        if(h) ntSendWol(h.mac, h.bcast, h.port);
+        return;
+      }
+      var db=e.target.closest?e.target.closest('[data-wol-del]'):null;
+      if(db){
+        var list=ntGetWolHosts();
+        list.splice(parseInt(db.getAttribute('data-wol-del'),10),1);
+        ntSaveWolHosts(list); ntRenderWolHosts();
+      }
+    });
+
+    // === 6. 网络急救包 & 已保存 Wi-Fi 密码 ===
+    document.querySelectorAll('[data-rescue-mode]').forEach(function(b){
+      b.addEventListener('click', function(){
+        if(typeof window.resetNetworkStack!=='function'){ ntSetStatus('ntRescueStatus','后端未接入 resetNetworkStack 接口',true); return; }
+        var mode=b.getAttribute('data-rescue-mode');
+        if(b.getAttribute('data-rescue-confirm')==='1' && b.getAttribute('data-armed')!=='1'){
+          var orig=b.textContent;
+          b.setAttribute('data-armed','1'); b.setAttribute('data-orig', orig);
+          b.textContent='再点一次确认执行';
+          ntSetStatus('ntRescueStatus','高风险操作：再次点击「'+orig+'」以执行（部分需管理员权限，Winsock/TCP-IP 重置后可能需要重启）',true);
+          setTimeout(function(){ if(b.isConnected && b.getAttribute('data-armed')==='1'){ b.removeAttribute('data-armed'); b.textContent=orig; } }, 4500);
+          return;
+        }
+        if(b.getAttribute('data-armed')==='1'){ b.removeAttribute('data-armed'); b.textContent=b.getAttribute('data-orig')||b.textContent; }
+        ntSetStatus('ntRescueStatus','正在执行网络急救操作...',false);
+        window.resetNetworkStack(mode).then(function(r){
+          ntSetStatus('ntRescueStatus',(r&&(r.message||r.error||r.err))||((r&&r.ok)?'执行完成':'执行失败'),!(r&&r.ok));
+        }).catch(function(){ ntSetStatus('ntRescueStatus','网络急救请求失败',true); });
+      });
+    });
+    if(ntEl('ntWifiLoad')) ntEl('ntWifiLoad').addEventListener('click', function(){
+      if(typeof window.listWifiProfiles!=='function'){ ntSetStatus('ntWifiStatus','后端未接入 listWifiProfiles 接口',true); return; }
+      ntSetStatus('ntWifiStatus','正在读取已保存的 Wi-Fi 配置...',false);
+      window.listWifiProfiles().then(function(r){
+        var box=ntEl('ntWifiList'); if(!box) return;
+        if(!r||!r.ok){ ntSetStatus('ntWifiStatus',(r&&(r.error||r.err))||'读取失败',true); box.innerHTML=''; return; }
+        var items=r.items||[];
+        ntSetStatus('ntWifiStatus',(r.note||(items.length?('共读取到 '+items.length+' 个 Wi-Fi 配置'):'未找到已保存的 Wi-Fi 配置')),false);
+        if(!items.length){ box.innerHTML='<div class="nt-muted" style="padding:14px;text-align:center">暂无已保存的 Wi-Fi 配置（台式机若无无线网卡则为空）</div>'; return; }
+        var html='<div class="nt-mini-row head nt-wifi-grid"><span>SSID</span><span>加密方式</span><span>密码</span><span>操作</span></div>';
+        for(var i=0;i<items.length;i++){
+          var it=items[i];
+          var pw=it.password||'';
+          html+='<div class="nt-mini-row nt-wifi-grid">'
+            +'<span style="color:var(--val);font-weight:600;word-break:break-all">'+ntEsc(it.ssid||'')+'</span>'
+            +'<span><span class="nt-pill">'+ntEsc(it.auth||'-')+'</span></span>'
+            +'<span style="word-break:break-all">'+ntEsc(pw||'(无/未获取)')+'</span>'
+            +'<span>'+(pw?'<button type="button" class="nt-btn sm" data-wifi-copy="'+ntEsc(pw)+'">复制</button>':'')+'</span></div>';
+        }
+        box.innerHTML=html;
+      }).catch(function(){ ntSetStatus('ntWifiStatus','读取 Wi-Fi 配置请求失败',true); });
+    });
+    if(ntEl('ntWifiList')) ntEl('ntWifiList').addEventListener('click', function(e){
+      var b=e.target.closest?e.target.closest('[data-wifi-copy]'):null; if(!b) return;
+      ntCopyTextFallback(b.getAttribute('data-wifi-copy'),'已复制 Wi-Fi 密码');
+    });
+
     window.__openNetTools=ntOpen;
   })();
 })();
