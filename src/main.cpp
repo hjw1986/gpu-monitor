@@ -6,6 +6,9 @@
 #include "net_diag.h"
 #include "net_tools.h"
 
+std::string setAdapterStateJson(const std::string& adapter, bool enable);
+std::string renewAdapterIpJson(const std::string& adapter);
+
 #include <dwmapi.h>
 #include <shlobj.h>
 #include <shellapi.h>
@@ -853,6 +856,30 @@ static void handleRpcMessage(const std::string& msg) {
         resolveRpc(id, v.size()>=2 ? setDnsServersJson(v[0],v[1],v.size()>2?v[2]:"") : "{\"ok\":false,\"err\":\"参数不足\"}");
     } else if (fn == "setDnsDhcp") {
         resolveRpc(id, setDnsDhcpJson(extractRpcArgString(args)));
+    } else if (fn == "setAdapterState") {
+        std::vector<std::string> v = parseArgsJsonArray(args);
+        if (v.size() < 2) {
+            resolveRpc(id, "{\"ok\":false,\"err\":\"参数不足\"}");
+        } else {
+            std::string adapter = v[0];
+            bool enable = (v[1] == "1" || v[1] == "true");
+            std::thread([id, adapter, enable]() {
+                std::string json = setAdapterStateJson(adapter, enable);
+                if (g_hwnd && IsWindow(g_hwnd)) {
+                    auto* res = new PendingRpcResult{id, std::move(json)};
+                    if (!PostMessageW(g_hwnd, WM_APP_RPC_DONE, 0, reinterpret_cast<LPARAM>(res))) delete res;
+                }
+            }).detach();
+        }
+    } else if (fn == "renewAdapterIp") {
+        std::string adapter = extractRpcArgString(args);
+        std::thread([id, adapter]() {
+            std::string json = renewAdapterIpJson(adapter);
+            if (g_hwnd && IsWindow(g_hwnd)) {
+                auto* res = new PendingRpcResult{id, std::move(json)};
+                if (!PostMessageW(g_hwnd, WM_APP_RPC_DONE, 0, reinterpret_cast<LPARAM>(res))) delete res;
+            }
+        }).detach();
     } else if (fn == "resetHostsDefault") {
         resolveRpc(id, resetHostsDefaultJson());
     } else if (fn == "startupList") {
@@ -1236,7 +1263,7 @@ public:
                 L"var id=++seq;pend[id]={resolve:resolve,reject:reject};"
                 L"window.chrome.webview.postMessage(JSON.stringify({id:id,fn:fn,args:args||[]}));"
                 L"});}"
-                L"['pull','toggleExpand','toggleMaximize','toggleVramAlert','setSort','setAdapter','copyText','startDrag','showMenu','minimizeToTray','showMini','toggleAutoMini','startSpeedtest','stopSpeedtest','getSpeedtestState','refreshSpeedtestNodes','testConnectivity','startNetDiag','stopNetDiag','getNetDiagState','flushDnsCache','scanLanFreeIps','cancelLanScan','scanSubnet','scanTargets','networkScanStatus','hostsList','hostsAdd','hostsRemove','networkInfo','setDnsServers','setDnsDhcp','resetHostsDefault','startupList','startupAdd','startupRemove','startupSetState','pingHostOnce','openPingLogLocation','clearPingLogFile','getProcessConnections','killProcess','killProcessTree','openFileLocation','elevateSelf','getAnomalyLog','clearAnomalyLog','toggleAutostart','savePerfCsv','setProcessPriority','quit']"
+                L"['pull','toggleExpand','toggleMaximize','toggleVramAlert','setSort','setAdapter','copyText','startDrag','showMenu','minimizeToTray','showMini','toggleAutoMini','startSpeedtest','stopSpeedtest','getSpeedtestState','refreshSpeedtestNodes','testConnectivity','startNetDiag','stopNetDiag','getNetDiagState','flushDnsCache','scanLanFreeIps','cancelLanScan','scanSubnet','scanTargets','networkScanStatus','hostsList','hostsAdd','hostsRemove','networkInfo','setDnsServers','setDnsDhcp','setAdapterState','renewAdapterIp','resetHostsDefault','startupList','startupAdd','startupRemove','startupSetState','pingHostOnce','openPingLogLocation','clearPingLogFile','getProcessConnections','killProcess','killProcessTree','openFileLocation','elevateSelf','getAnomalyLog','clearAnomalyLog','toggleAutostart','savePerfCsv','setProcessPriority','quit']"
                 L".forEach(function(fn){window[fn]=function(){return call(fn,Array.prototype.slice.call(arguments));};});"
                 L"window.startupListJson=window.startupList;"
                 L"window.startupAddJson=window.startupAdd;"
@@ -1254,6 +1281,8 @@ public:
                 L"window.removeHostsEntry=window.hostsRemove;"
                 L"window.setAdapterDns=window.setDnsServers;"
                 L"window.setAdapterDnsDhcp=window.setDnsDhcp;"
+                L"window.setAdapterStateJson=window.setAdapterState;"
+                L"window.renewAdapterIpJson=window.renewAdapterIp;"
                 L"window.setNetworkDnsJson=function(a,p,s){return window.setDnsServers(a,p,s||'');};"
                 L"window.setNetworkDnsDhcpJson=window.setDnsDhcp;"
                 L"window.hostsListJson=window.hostsList;"
