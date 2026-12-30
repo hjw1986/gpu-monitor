@@ -681,7 +681,7 @@ body.light .startup-panel,body.light #netToolsPanel{border-color:rgba(148,163,18
 .nt-tab:disabled,.nt-btn:disabled{opacity:.55;cursor:not-allowed}
 .nt-btn.cancel-scan{border-color:rgba(255,77,106,.55);background:rgba(255,77,106,.16);color:#ffd5dd}
 body.light .nt-btn.cancel-scan{color:#be123c;background:rgba(225,29,72,.12)}
-.nt-pane{display:none}.nt-pane.show{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+.nt-pane{display:none}.nt-pane.show{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden}
 .nt-row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;flex:0 0 auto;align-items:center}
 .nt-row input,.nt-row select{min-width:160px;flex:1;background:var(--card-bg);border:1px solid var(--card-line);border-radius:8px;color:var(--txt);padding:8px 10px;font:inherit;font-size:12px;outline:none}
 .nt-row input:focus,.nt-row select:focus{border-color:var(--cyan)}
@@ -722,15 +722,16 @@ body.light .nt-ip-row.free{background:rgba(225,29,72,.08)}
 .nt-free-box {
   display: none;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 8px 12px;
   border-radius: 10px;
   background: var(--card-bg);
   border: 1px solid var(--card-line);
-  margin-bottom: 6px;
+  margin-top: 6px;
   flex: 0 0 auto;
 }
 .nt-free-box.show { display: flex; }
+.nt-free-box.open { flex: 1 1 auto; min-height: 0; }
 
 .nt-free-head {
   display: flex;
@@ -747,19 +748,21 @@ body.light .nt-ip-row.free{background:rgba(225,29,72,.08)}
   gap: 6px;
   flex-wrap: wrap;
 }
-.nt-free-body { display: none; flex-direction: column; gap: 8px; }
+.nt-free-body { display: none; flex-direction: column; gap: 6px; min-height: 0; flex: 1 1 auto; }
 .nt-free-box.open .nt-free-body { display: flex; }
 
 /* 分页胶囊网格 */
 .nt-free-chips {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
-  gap: 6px;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: 132px;
   overflow: auto;
 }
 .nt-free-chip {
-  height: 28px;
+  height: 24px;
   padding: 0 8px;
   border: 1px solid rgba(63, 224, 140, .35);
   background: rgba(63, 224, 140, .10);
@@ -781,13 +784,15 @@ body.light .nt-ip-row.free{background:rgba(225,29,72,.08)}
   gap: 8px;
   font-size: 11px;
   color: var(--muted);
+  flex: 0 0 auto;
+  padding-top: 2px;
 }
 .nt-free-pager-btns { display: inline-flex; gap: 6px; }
 .nt-grid {
   display: grid;
   grid-template-columns: repeat(16, minmax(0, 1fr));
   gap: 4px;
-  max-height: 152px; /* 原 188px，约 4~5 行可见 */
+  max-height: 100px;
   overflow: auto;
 }
 .nt-cell{height:28px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:10px;cursor:default;user-select:none;border:1px solid transparent;background:rgba(150,158,170,.16);color:var(--muted);transition:background .15s,color .15s,box-shadow .15s}
