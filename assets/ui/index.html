@@ -47,22 +47,22 @@ html,body{width:100%;height:100%;overflow:hidden;background:transparent;color:va
   font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
   -webkit-font-smoothing:antialiased;user-select:none}
 
-.shell{width:100%;height:100%;padding:2px}
+.shell{width:100%;height:100%;padding:0}
 .glass{position:relative;display:flex;flex-direction:column;width:100%;height:100%;
-  border-radius:16px;overflow:hidden;
-  background:linear-gradient(155deg,var(--glass-a),var(--glass-b) 68%);
+  border-radius:12px;overflow:hidden;isolation:isolate;
+  background:linear-gradient(155deg,rgba(22,32,54,.96),rgba(10,16,30,.98) 68%);
+  background-clip:padding-box;
   border:1px solid var(--line);
-  box-shadow:0 14px 42px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.16);
-  -webkit-backdrop-filter:blur(18px) saturate(145%);
-  backdrop-filter:blur(18px) saturate(145%);
-  transition:background .2s ease,border-color .2s ease,box-shadow .2s ease,color .2s ease}
-.glass::before{content:"";position:absolute;left:16px;right:16px;top:0;height:1px;z-index:2;
-  background:linear-gradient(90deg,transparent,rgba(125,170,255,.42) 25%,rgba(79,240,255,.52) 50%,rgba(125,170,255,.42) 75%,transparent)}
-.glass::after{content:"";position:absolute;left:-12%;top:-45%;width:62%;height:130%;pointer-events:none;
-  background:radial-gradient(closest-side,rgba(255,255,255,.07),transparent 72%);transform:rotate(18deg)}
-body.light .glass{border-color:rgba(148,163,184,.34);box-shadow:0 12px 34px rgba(35,57,94,.10),inset 0 1px 0 rgba(255,255,255,.92)}
-body.light .glass::before{background:linear-gradient(90deg,transparent,rgba(255,255,255,.92) 25%,rgba(2,132,199,.24) 50%,rgba(255,255,255,.92) 75%,transparent)}
-body.light .glass::after{background:radial-gradient(closest-side,rgba(255,255,255,.38),transparent 72%)}
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.10);
+  transform:translateZ(0);backface-visibility:hidden}
+.glass::before{content:"";position:absolute;left:16px;right:16px;top:0;height:1px;z-index:2;pointer-events:none;
+  background:linear-gradient(90deg,transparent,rgba(125,170,255,.38) 25%,rgba(79,240,255,.46) 50%,rgba(125,170,255,.38) 75%,transparent)}
+.glass::after{content:none}
+body.light .glass{
+  background:linear-gradient(155deg,rgba(248,250,255,.98),rgba(235,241,252,.99) 68%);
+  border-color:rgba(148,163,184,.36);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.75)}
+body.light .glass::before{background:linear-gradient(90deg,transparent,rgba(2,132,199,.18) 50%,transparent)}
 body.light .chev,body.light .cardsel,body.light .chip{background:rgba(255,255,255,.84);border-color:rgba(148,163,184,.28);box-shadow:0 1px 3px rgba(15,23,42,.05)}
 body.light .chev:hover,body.light .cardsel:hover,body.light .chip:hover{border-color:rgba(2,132,199,.5);background:#fff}
 body.light .chip.on{color:#be123c;border-color:rgba(225,29,72,.5);background:rgba(225,29,72,.12)}
@@ -646,13 +646,12 @@ body.light .pm-path{background:rgba(15,23,42,.05)}
   cursor:pointer;display:flex;justify-content:space-between;gap:6px}
 .pm-child:hover{background:rgba(123,140,255,.15)}
 
-#netToolsOverlay{display:none;position:fixed;inset:0;z-index:200000;background:transparent;align-items:center;justify-content:center;padding:2px}
+#netToolsOverlay{display:none;position:fixed;inset:0;z-index:200000;background:transparent;align-items:center;justify-content:center;padding:0}
 #netToolsOverlay.show{display:flex}
 #netToolsPanel{width:100%;height:100%;max-width:none;max-height:none;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;
-  background:linear-gradient(155deg,var(--glass-a),var(--glass-b) 68%);border:1px solid var(--line);border-radius:16px;padding:16px;color:var(--txt);
-  box-shadow:0 14px 42px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.16);
-  -webkit-backdrop-filter:blur(18px) saturate(145%);
-  backdrop-filter:blur(18px) saturate(145%)}
+  background:linear-gradient(155deg,rgba(22,32,54,.97),rgba(10,16,30,.99) 68%);background-clip:padding-box;border:1px solid var(--line);border-radius:12px;padding:16px;color:var(--txt);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.10);transform:translateZ(0)}
+body.light #netToolsPanel{background:linear-gradient(155deg,rgba(248,250,255,.97),rgba(236,242,252,.99) 68%)}
 body.maximized #netToolsPanel,body.maximized .startup-panel{border-radius:0}
 body.maximized #netToolsOverlay,body.maximized .startup-overlay{padding:0}
 .nt-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--card-line);flex:0 0 auto;cursor:grab;user-select:none}
@@ -663,14 +662,13 @@ body.maximized #netToolsOverlay,body.maximized .startup-overlay{padding:0}
 #netToolsPanel.is-dragged,.startup-panel.is-dragged{position:fixed;margin:0;z-index:200005}
 .nt-head h2{font-size:15px;font-weight:700;color:var(--val);margin:0}
 .nt-tabs{display:flex;gap:7px;margin-bottom:12px;flex-wrap:wrap;flex:0 0 auto}
-.startup-overlay{display:none;position:fixed;inset:0;z-index:200001;align-items:center;justify-content:center;padding:2px;background:transparent}
+.startup-overlay{display:none;position:fixed;inset:0;z-index:200001;align-items:center;justify-content:center;padding:0;background:transparent}
 .startup-overlay.show{display:flex}
 .startup-panel{width:100%;height:100%;max-width:none;max-height:none;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;
-  padding:16px;border-radius:16px;color:var(--txt);
-  background:linear-gradient(155deg,var(--glass-a),var(--glass-b) 68%);border:1px solid var(--line);
-  box-shadow:0 14px 42px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.16);
-  -webkit-backdrop-filter:blur(18px) saturate(145%);
-  backdrop-filter:blur(18px) saturate(145%)}
+  padding:16px;border-radius:12px;color:var(--txt);
+  background:linear-gradient(155deg,rgba(22,32,54,.97),rgba(10,16,30,.99) 68%);background-clip:padding-box;border:1px solid var(--line);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.10);transform:translateZ(0)}
+body.light .startup-panel{background:linear-gradient(155deg,rgba(248,250,255,.97),rgba(236,242,252,.99) 68%)}
 .startup-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:10px;margin-bottom:8px;border-bottom:1px solid var(--card-line);flex:0 0 auto}
 .startup-head h2{font-size:15px;font-weight:700;color:var(--val);margin-bottom:4px}
 .startup-head .nt-muted{margin:0}
@@ -852,7 +850,7 @@ body.light .nt-ad-badge.off{color:#be123c;background:rgba(225,29,72,.1)}
 @media(max-width:600px){.nt-ad-grid{grid-template-columns:1fr 1fr}}
 
 /* ---------- 设备详情弹窗 ---------- */
-.nt-dev-pop{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:20;min-width:320px;max-width:min(460px,92%);padding:14px 16px;border-radius:13px;
+.nt-dev-pop{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:200010;min-width:320px;max-width:min(460px,92%);padding:14px 16px;border-radius:13px;
   background:linear-gradient(155deg,rgba(38,54,92,.985),rgba(11,16,29,.99));border:1px solid rgba(125,170,255,.45);
   box-shadow:0 18px 48px rgba(0,0,0,.6),0 0 22px rgba(79,240,255,.2)}
 body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),rgba(241,245,253,.99));border-color:rgba(92,126,196,.35);box-shadow:0 14px 36px rgba(15,23,42,.2)}
@@ -1312,7 +1310,7 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
   <section class="nt-pane" id="ntPaneScan">
    <p class="nt-muted">扫描结合 Ping、ARP/MAC、mDNS / SSDP / NetBIOS 主动发现、设备名称关键字与内置 OUI 厂商库识别设备，归类为路由器、交换机、AP/Wi-Fi、摄像头、手机、打印机、电脑/服务器、智能设备、未知 九类，并标注厂商与所属网卡；可发现屏蔽 Ping 的设备。点击设备行查看识别依据，点击网段图或空闲 IP 直接加入多目标 Ping。全部识别在本机完成，不上传 MAC。</p>
    <div class="nt-row">
-     <input id="ntScanTargets" placeholder="指定 IP / 多个 IP / 范围，如 192.168.1.20 或 192.168.1.10-192.168.1.80，留空自动扫描">
+     <input id="ntScanTargets" placeholder="留空自动扫描右侧所选网卡网段；也可填 192.168.2.0/24、范围或单 IP">
      <select id="ntScanAdapter" title="选择自动扫描使用的网卡；指定了 IP 范围时此项不参与选段，仅用于设备归属标注"><option value="">自动（默认路由网卡）</option></select>
      <button class="nt-btn primary" id="ntScan">开始扫描</button>
      <button class="nt-btn cancel-scan" id="ntScanCancel" style="display:none">取消扫描</button>
@@ -1372,11 +1370,9 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
       </div>
     </div>
   </div>
-</div> <!-- 1375: 闭合 #ntFreeBox -->
-     <div class="nt-free-chips" id="ntFreeQuick"></div>
--   </div>   <!-- 1377: 删掉这一行多余的闭合标签！ -->
-    <div class="nt-list" id="ntFreeIps"></div>
-   </section> <!-- 1379: 正确闭合 #ntPaneScan -->
+   </div>
+   <div class="nt-list" id="ntFreeIps"></div>
+  </section>
    <section class="nt-pane" id="ntPaneNetwork">
    <div class="nt-row"><button class="nt-btn primary" id="ntNetReload">刷新网卡信息 / 网关检测</button><select id="ntAdapterSelect" title="当前选中的网卡（点击卡片或直接切换）"></select></div>
    <div class="nt-cards" id="ntNetworkInfo"></div>
@@ -1655,7 +1651,7 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
         }
       }
 
-      var iconHtml = p.icon ? '<img class="proc-icon" src="'+p.icon+'" onerror="this.style.display=\'none\'">' : '';
+      var iconHtml = p.icon ? '<img class="proc-icon" decoding="async" src="'+p.icon+'" onerror="this.style.display=\'none\'">' : '';
       var memPct = (p.mem_pct||0);
       var memCol = memPct>=15?'var(--red)':(memPct>=5?'var(--amber)':'var(--dim)');
 
@@ -1671,7 +1667,14 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
         +'<span class="dim path" title="'+esc(p.path)+'">'+esc(fullPath(p.path))+'</span>'
         +'</div>';
     }
-    $('#rows').innerHTML=html;
+    var rowsEl=$('#rows');
+    if(!rowsEl) return;
+    if(rowsEl._lastHtml!==html){
+      var prevTop=rowsEl.scrollTop;
+      rowsEl._lastHtml=html;
+      rowsEl.innerHTML=html;
+      if(prevTop>0) rowsEl.scrollTop=prevTop;
+    }
   }
 
   var WAVE_MS=780, waveRAF=0;
@@ -3169,7 +3172,15 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
       var total=0;
       for(var i=0;i<parts.length;i++){
         var p=parts[i], m=p.match(/^(\d+\.\d+\.\d+\.)(\d+)-(\d+)$/);
+        var cm=p.match(/^(\d+\.\d+\.\d+\.\d+)\/(\d+)$/);
         if(m){ var a=parseInt(m[2],10), b=parseInt(m[3],10); total+=Math.max(1, Math.abs(b-a)+1); }
+        else if(cm){
+          var pre=parseInt(cm[2],10);
+          if(pre>=16 && pre<=32){
+            var cnt=Math.pow(2, 32-pre);
+            total+=(pre<=30)?(cnt-2):cnt;
+          }else total+=1;
+        }
         else total+=1;
       }
       return total||254;
@@ -3182,6 +3193,11 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
         var pre=m[1], a=parseInt(m[2],10), b=parseInt(m[3],10);
         var lo=Math.max(0,Math.min(255,a)), hi=Math.max(0,Math.min(255,b));
         for(i=lo;i<=hi;i++) items.push({ip:pre+i, last:i, status:'wait', alive:false, hostname:'', mac:''});
+        return items;
+      }
+      var cm=s.match(/^(\d+\.\d+\.\d+)\.\d+\/24$/);
+      if(cm){
+        for(i=1;i<=254;i++) items.push({ip:cm[1]+'.'+i, last:i, status:'wait', alive:false, hostname:'', mac:''});
         return items;
       }
       if(!s){
@@ -3262,14 +3278,29 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
     }
     function ntStopFallbackProgress(){ if(ntScanFallbackTimer){ clearInterval(ntScanFallbackTimer); ntScanFallbackTimer=0; } }
 
-    function ntRenderFreeQuick(freeItems){
-      var box=ntEl('ntFreeBox'), chips=ntEl('ntFreeQuick'), title=ntEl('ntFreeTitle');
-      if(!box || !chips) return;
-      if(!freeItems || !freeItems.length){ box.classList.remove('show'); box.style.display='none'; chips.innerHTML=''; return; }
-      if(title) title.textContent='疑似空闲 / 可用 IP 快捷列表（共 '+freeItems.length+' 个，点击添加到多目标 Ping）';
-      chips.innerHTML=freeItems.slice(0,80).map(function(it){
+    var ntFreeAll=[], ntFreePage=1, NT_FREE_PAGE_SIZE=24;
+    function ntRenderFreePage(){
+      var chips=ntEl('ntFreeChips'), info=ntEl('ntFreePageInfo');
+      var prev=ntEl('ntFreePrev'), next=ntEl('ntFreeNext');
+      if(!chips) return;
+      var totalPages=Math.max(1, Math.ceil(ntFreeAll.length / NT_FREE_PAGE_SIZE));
+      ntFreePage=Math.max(1, Math.min(ntFreePage, totalPages));
+      var start=(ntFreePage-1)*NT_FREE_PAGE_SIZE;
+      chips.innerHTML=ntFreeAll.slice(start, start+NT_FREE_PAGE_SIZE).map(function(it){
         return '<button class="nt-free-chip" data-pick-ip="'+ntEsc(it.ip)+'" title="点击将 '+ntEsc(it.ip)+' 添加到多目标 Ping">'+ntEsc(it.ip)+'</button>';
       }).join('');
+      if(info) info.textContent='第 '+ntFreePage+' / '+totalPages+' 页';
+      if(prev) prev.disabled=(ntFreePage<=1);
+      if(next) next.disabled=(ntFreePage>=totalPages);
+    }
+    function ntRenderFreeQuick(freeItems){
+      var box=ntEl('ntFreeBox'), chips=ntEl('ntFreeChips'), title=ntEl('ntFreeTitle');
+      if(!box || !chips) return;
+      ntFreeAll=Array.isArray(freeItems)?freeItems:[];
+      if(!ntFreeAll.length){ box.classList.remove('show','open'); box.style.display='none'; chips.innerHTML=''; if(ntEl('ntFreeToggle')) ntEl('ntFreeToggle').textContent='展开列表'; return; }
+      if(title) title.textContent='疑似空闲 / 可用 IP 快捷列表（共 '+ntFreeAll.length+' 个，点击添加到多目标 Ping）';
+      ntFreePage=1;
+      ntRenderFreePage();
       box.classList.add('show');
       if(ntScanView==='grid') box.style.display='flex';
     }
@@ -3727,10 +3758,32 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
       if(!freeIps.length){ showToast('暂无可复制的空余 IP', true); return; }
       ntCopyTextFallback(freeIps.join('\n'), '已复制 '+freeIps.length+' 个空余 IP');
     });
-    if(ntEl('ntFreeQuick')) ntEl('ntFreeQuick').addEventListener('click',function(e){
+    if(ntEl('ntFreeChips')) ntEl('ntFreeChips').addEventListener('click',function(e){
       var b=e.target.closest?e.target.closest('[data-pick-ip]'):null; if(!b) return;
       var ip=b.getAttribute('data-pick-ip'); if(!ip) return;
       ntOpenPingForIp(ip);
+    });
+    if(ntEl('ntFreeToggle')) ntEl('ntFreeToggle').addEventListener('click',function(){
+      var box=ntEl('ntFreeBox'); if(!box) return;
+      var open=box.classList.toggle('open');
+      this.textContent=open?'收起列表':'展开列表';
+    });
+    if(ntEl('ntFreePrev')) ntEl('ntFreePrev').addEventListener('click',function(){
+      if(ntFreePage>1){ ntFreePage--; ntRenderFreePage(); }
+    });
+    if(ntEl('ntFreeNext')) ntEl('ntFreeNext').addEventListener('click',function(){
+      var totalPages=Math.max(1, Math.ceil(ntFreeAll.length / NT_FREE_PAGE_SIZE));
+      if(ntFreePage<totalPages){ ntFreePage++; ntRenderFreePage(); }
+    });
+    if(ntEl('ntFreeCopyAll')) ntEl('ntFreeCopyAll').addEventListener('click',function(){
+      var freeIps=[];
+      for(var i=0;i<ntFreeAll.length;i++){ if(ntFreeAll[i] && ntFreeAll[i].ip) freeIps.push(ntFreeAll[i].ip); }
+      if(!freeIps.length){ showToast('暂无可复制的空余 IP', true); return; }
+      ntCopyTextFallback(freeIps.join('\n'), '已复制 '+freeIps.length+' 个空余 IP');
+    });
+    if(ntEl('ntScanAdapter')) ntEl('ntScanAdapter').addEventListener('change',function(){
+      var inp=ntEl('ntScanTargets');
+      if(inp) inp.value='';
     });
     function ntHideDevPop(){ var p=ntEl('ntDevPop'); if(p){ p.classList.remove('show'); p.innerHTML=''; } }
     function ntDevSummary(it){
