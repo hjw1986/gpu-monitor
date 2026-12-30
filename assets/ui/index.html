@@ -785,8 +785,13 @@ body.light .nt-ip-row.free{background:rgba(225,29,72,.08)}
   color: var(--muted);
 }
 .nt-free-pager-btns { display: inline-flex; gap: 6px; }
-.nt-grid-box.show{display:block}
-.nt-grid{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:4px;max-height:188px;overflow:auto}
+.nt-grid {
+  display: grid;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  gap: 4px;
+  max-height: 152px; /* 原 188px，约 4~5 行可见 */
+  overflow: auto;
+}
 .nt-cell{height:28px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:10px;cursor:default;user-select:none;border:1px solid transparent;background:rgba(150,158,170,.16);color:var(--muted);transition:background .15s,color .15s,box-shadow .15s}
 .nt-cell.wait{background:rgba(150,158,170,.16);color:var(--muted)}
 .nt-cell.alive{background:rgba(63,224,140,.22);color:#0f7a3d;border-color:rgba(63,224,140,.55);cursor:pointer;font-weight:700;box-shadow:inset 0 0 0 1px rgba(63,224,140,.25)}
