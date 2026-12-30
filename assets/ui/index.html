@@ -1372,13 +1372,12 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
       </div>
     </div>
   </div>
-</div>
-    <div class="nt-free-chips" id="ntFreeQuick"></div>
-   </div>
-   <div class="nt-list" id="ntFreeIps"></div>
-  </section>
-  <section class="nt-pane" id="ntPaneNetwork">
-   <p class="nt-muted">点击网卡卡片即可选中（与下方操作、DNS 编辑框联动）：高亮默认路由网卡，自动把该网卡当前 DNS 回填到编辑框。启用/禁用网卡、更新 DHCP、切换 DNS 均需管理员权限。</p>
+</div> <!-- 1375: 闭合 #ntFreeBox -->
+     <div class="nt-free-chips" id="ntFreeQuick"></div>
+-   </div>   <!-- 1377: 删掉这一行多余的闭合标签！ -->
+    <div class="nt-list" id="ntFreeIps"></div>
+   </section> <!-- 1379: 正确闭合 #ntPaneScan -->
+   <section class="nt-pane" id="ntPaneNetwork">
    <div class="nt-row"><button class="nt-btn primary" id="ntNetReload">刷新网卡信息 / 网关检测</button><select id="ntAdapterSelect" title="当前选中的网卡（点击卡片或直接切换）"></select></div>
    <div class="nt-cards" id="ntNetworkInfo"></div>
    <div class="nt-row"><input id="ntDnsPrimary" placeholder="首选 DNS，例如 223.5.5.5"><input id="ntDnsSecondary" placeholder="备用 DNS，例如 119.29.29.29"></div>
