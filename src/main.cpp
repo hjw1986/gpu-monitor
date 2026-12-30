@@ -96,6 +96,23 @@ static void logWv2Diag(const wchar_t* tag, HRESULT hr) {
     }
 }
 
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+
+static void applyDwmWindowShape(HWND hwnd, bool rounded) {
+    if (!hwnd) return;
+    // 2 = DWMWCP_ROUND, 1 = DWMWCP_DONOTROUND (Windows 11; ignored harmlessly on Win10)
+    DWORD pref = rounded ? 2u : 1u;
+    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));
+    // 0xFFFFFFFE = DWMWA_COLOR_NONE (suppress thin light/gray border ring around corners)
+    DWORD noBorder = 0xFFFFFFFEu;
+    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &noBorder, sizeof(noBorder));
+}
+
 static int sc(int32_t px) {
     UINT dpi = 96;
     HMODULE u32 = GetModuleHandleW(L"user32.dll");
@@ -208,7 +225,8 @@ static void layoutWindow(int32_t logicalW, int32_t logicalH) {
     }
 
     if (g_tabShown) setDockTab(false);
-    SetWindowPos(g_hwnd, g_mini ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, W, H, SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    applyDwmWindowShape(g_hwnd, !g_mini && !g_maximized);
+    SetWindowPos(g_hwnd, g_mini ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, W, H, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (g_controller) {
         RECT rc{0, 0, W, H};
         g_controller->put_Bounds(rc);
@@ -411,7 +429,8 @@ static void toggleMaximizeWindow() {
         getMonitorAreas(wa, mon);
         int W = wa.right - wa.left;
         int H = wa.bottom - wa.top;
-        SetWindowPos(g_hwnd, HWND_NOTOPMOST, wa.left, wa.top, W, H, SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        applyDwmWindowShape(g_hwnd, false);
+        SetWindowPos(g_hwnd, HWND_NOTOPMOST, wa.left, wa.top, W, H, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         if (g_controller) {
             RECT rc{0, 0, W, H};
             g_controller->put_Bounds(rc);
@@ -468,7 +487,8 @@ static void showMiniCard() {
     if (y < wa.top) y = wa.top;
     if (x < wa.left) x = wa.left;
     if (g_tabShown) setDockTab(false);
-    SetWindowPos(g_hwnd, HWND_TOPMOST, x, y, W, H, SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    applyDwmWindowShape(g_hwnd, false);
+    SetWindowPos(g_hwnd, HWND_TOPMOST, x, y, W, H, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (g_controller) {
         RECT rc{0, 0, W, H};
         g_controller->put_Bounds(rc);
@@ -1284,6 +1304,8 @@ public:
 
 static LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+        case WM_ERASEBKGND:
+            return 1;
         case WM_SIZE:
             if (g_controller) {
                 RECT rc{};
@@ -1398,6 +1420,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int) {
 
     MARGINS m{-1, -1, -1, -1};
     DwmExtendFrameIntoClientArea(g_hwnd, &m);
+    applyDwmWindowShape(g_hwnd, true);
     layoutWindow(PANEL_W, PANEL_H);
 
     TrayCallbacks tcb;
