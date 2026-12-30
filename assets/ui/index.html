@@ -1294,11 +1294,25 @@ body.light .nt-dev-pop{background:linear-gradient(180deg,rgba(255,255,255,.99),r
    <div class="nt-grid-box" id="ntGridBox">
     <div class="nt-grid" id="ntScanGrid"></div>
    </div>
-   <div class="nt-free-box" id="ntFreeBox">
-    <div class="nt-free-head">
-     <span id="ntFreeTitle">可用 / 疑似空闲 IP 快捷列表</span>
-     <button class="nt-btn" id="ntCopyFreeBtn" style="padding:2px 9px;font-size:11px">复制全部空余 IP</button>
+   <div id="ntFreeBox" class="nt-free-box">
+  <div class="nt-free-head">
+    <span id="ntFreeTitle">疑似空闲 / 可用 IP 快捷列表</span>
+    <div class="nt-free-actions">
+      <button id="ntFreeToggle" type="button" class="nt-btn">展开列表</button>
+      <button id="ntFreeCopyAll" type="button" class="nt-btn">复制全部空余 IP</button>
     </div>
+  </div>
+  <div class="nt-free-body">
+    <div id="ntFreeChips" class="nt-free-chips"></div>
+    <div class="nt-free-pager">
+      <span id="ntFreePageInfo">第 1 / 1 页</span>
+      <div class="nt-free-pager-btns">
+        <button id="ntFreePrev" type="button" class="nt-btn">上一页</button>
+        <button id="ntFreeNext" type="button" class="nt-btn">下一页</button>
+      </div>
+    </div>
+  </div>
+</div>
     <div class="nt-free-chips" id="ntFreeQuick"></div>
    </div>
    <div class="nt-list" id="ntFreeIps"></div>
